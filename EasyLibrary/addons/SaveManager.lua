@@ -120,6 +120,17 @@ local SaveManager = {} do
                 end
             end,
         },
+        SkinChanger = {
+            Save = function(idx, object)
+                return { type = 'SkinChanger', idx = idx, skins = object.Value }
+            end,
+            Load = function(idx, data)
+                local object = SaveManager.Library.Options[idx]
+                if object and typeof(data.skins) == 'table' then
+                    object:SetValue(data.skins)
+                end
+            end,
+        },
         Input = {
             Save = function(idx, object)
                 return { type = 'Input', idx = idx, text = object.Value }
