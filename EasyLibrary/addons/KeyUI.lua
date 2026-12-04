@@ -86,7 +86,7 @@ local KeyUI = {} do
 
         Library:AddToRegistry(Strip, { BackgroundColor3 = "AccentColor"; })
 
-        Library:CreateLabel({
+        local TitleLabel = Library:CreateLabel({
             BackgroundTransparency = 1;
             Position = UDim2.new(0, 12, 0, 12);
             Size = UDim2.new(1, -24, 0, 20);
@@ -96,6 +96,8 @@ local KeyUI = {} do
             ZIndex = 112;
             Parent = Inner;
         })
+
+        if Library.ApplyTitleFont then Library:ApplyTitleFont(TitleLabel) end
 
         Library:CreateLabel({
             BackgroundTransparency = 1;
@@ -248,6 +250,18 @@ local KeyUI = {} do
                 ZIndex = 114;
                 Parent = Button;
             })
+
+            -- dark text on a light accent (the white default), white otherwise
+            if Primary and Library.GetAccentTextColor then
+                local function OnAccent() return Library:GetAccentTextColor() end
+                Label.TextColor3 = OnAccent()
+                if Library.RegistryMap[Label] then
+                    Library.RegistryMap[Label].Properties.TextColor3 = OnAccent
+                end
+
+                local Outline = Label:FindFirstChildOfClass("UIStroke")
+                if Outline then Outline.Enabled = false end
+            end
 
             local Region = Library:Create("TextButton", {
                 BackgroundTransparency = 1;
