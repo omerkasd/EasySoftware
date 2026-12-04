@@ -931,6 +931,134 @@ function Library:LoadCustomFont(Name, Url)
     return Result
 end
 
+--// Repo assets: icons and fonts live in EasyLibrary/assets on GitHub \\--
+Library.AssetBase = "https://raw.githubusercontent.com/omerkasd/EasySoftware/main/EasyLibrary/assets/"
+
+-- A font file you put in assets/fonts, e.g. Library:LoadAssetFont("WAM", "wam.ttf")
+function Library:LoadAssetFont(Name, FileName)
+    return Library:LoadCustomFont(Name, Library.AssetBase .. "fonts/" .. FileName)
+end
+
+--// Icons: assets/icons/<name>.png, downloaded once into <Folder>/icons \\--
+-- Library.Icons[name] = "rbxassetid://..." overrides one with your own image.
+Library.Icons = {}
+local IconPending = {}
+
+-- Yields while it downloads. Returns a content id, or nil when it can't.
+-- Also takes a full id/url or a bare asset number.
+function Library:GetIcon(Name)
+    if typeof(Name) ~= "string" or Name == "" then return nil end
+    if string.find(Name, "://", 1, true) then return Name end
+    if string.match(Name, "^%d+$") then return "rbxassetid://" .. Name end
+
+    local Cached = Library.Icons[Name]
+    if Cached ~= nil then return Cached or nil end
+
+    -- someone else is already fetching it
+    if IconPending[Name] then
+        while IconPending[Name] do task.wait() end
+        return Library.Icons[Name] or nil
+    end
+
+    if not (writefile and isfile and makefolder and isfolder and getcustomasset) then
+        Library.Icons[Name] = false
+        return nil
+    end
+
+    IconPending[Name] = true
+
+    local Ok, Result = pcall(function()
+        local Root = Library.Folder or "EasyLibrary"
+        local Dir = Root .. "/icons"
+
+        if not isfolder(Root) then makefolder(Root) end
+        if not isfolder(Dir) then makefolder(Dir) end
+
+        local Path = Dir .. "/" .. Name .. ".png"
+
+        if not isfile(Path) then
+            local Data = game:HttpGet(Library.AssetBase .. "icons/" .. Name .. ".png")
+            assert(typeof(Data) == "string" and string.sub(Data, 2, 4) == "PNG", "not found")
+            writefile(Path, Data)
+        end
+
+        return getcustomasset(Path)
+    end)
+
+    IconPending[Name] = nil
+    Library.Icons[Name] = Ok and Result or false
+
+    if not Ok then
+        warn("[EasyLibrary] icon " .. Name .. ": " .. tostring(Result))
+        return nil
+    end
+
+    return Result
+end
+
+-- Never yields: the image fills in once the icon is ready. OnLoaded runs
+-- only if it loaded, so text fallbacks can be cleared there.
+function Library:SetIcon(Image, Name, OnLoaded)
+    if not Name then
+        Image.Image = ""
+        return
+    end
+
+    task.spawn(function()
+        local Id = Library:GetIcon(Name)
+
+        if Id and Image.Parent then
+            Image.Image = Id
+            if OnLoaded then OnLoaded(Id) end
+        end
+    end)
+end
+
+-- A themed ImageLabel; ColorKey is a theme colour name (FontColor by default).
+function Library:CreateIcon(Name, Props, ColorKey)
+    local Image = Library:Create("ImageLabel", {
+        BackgroundTransparency = 1;
+        Image = "";
+        ImageColor3 = Library[ColorKey or "FontColor"];
+        ScaleType = Enum.ScaleType.Fit;
+        Size = UDim2.fromOffset(16, 16);
+    })
+
+    Library:AddToRegistry(Image, { ImageColor3 = ColorKey or "FontColor"; })
+    Library:Create(Image, Props or {})
+    Library:SetIcon(Image, Name)
+
+    return Image
+end
+
+-- Swaps the "-"/"+" of a collapsible header for a turning chevron.
+function Library:AddCollapseChevron(Label, IsCollapsed)
+    local Chevron = Library:CreateIcon(nil, {
+        Name = "Chevron";
+        AnchorPoint = Vector2.new(0.5, 0.5);
+        ImageTransparency = 0.2;
+        Position = UDim2.fromScale(0.5, 0.5);
+        Size = UDim2.fromOffset(12, 12);
+        ZIndex = Label.ZIndex;
+        Parent = Label;
+    })
+
+    Library:SetIcon(Chevron, "chevron-down", function()
+        Label:SetAttribute("IconLoaded", true)
+        Label.Text = ""
+        Chevron.Rotation = IsCollapsed() and -90 or 0
+    end)
+
+    return Chevron
+end
+
+-- Fetch a few in the background so they're ready before they're shown.
+function Library:PreloadIcons(Names)
+    for _, Name in next, Names do
+        task.spawn(function() Library:GetIcon(Name) end)
+    end
+end
+
 function Library:SetFolder(Folder)
     Library.Folder = tostring(Folder)
 
@@ -8724,7 +8852,7 @@ do
         local Total = 0
 
         for _, Entry in next, Entries do
-            Entry.Width = Library:GetTextBounds(Entry.Name, Library.Font, 14) + 18
+            Entry.Width = Library:GetTextBounds(Entry.Name, Library.Font, 14) + 18 + (Entry.Icon and 18 or 0)
             Entry.Button.Size = UDim2.new(0, Entry.Width, 1, -4)
             Total = Total + Entry.Width
         end
@@ -8745,10 +8873,15 @@ do
             if Library.RegistryMap[Entry.Label] then
                 Library.RegistryMap[Entry.Label].Properties.TextColor3 = Key
             end
+
+            if Entry.Icon then
+                Library:Animate(Entry.Icon, { ImageColor3 = Library[Key] })
+                Library.RegistryMap[Entry.Icon].Properties.ImageColor3 = Key
+            end
         end
     end
 
-    local function AddButton(Name, Get, Toggle)
+    local function AddButton(Name, Get, Toggle, Icon)
         local Entry = { Name = Name, Get = Get, Hovering = false }
 
         Entry.Button = Library:Create("Frame", {
@@ -8759,15 +8892,28 @@ do
             Parent = Holder;
         })
 
+        local IconSpace = Icon and 18 or 0
+
         Entry.Label = Library:CreateLabel({
             BackgroundTransparency = 1;
-            Size = UDim2.new(1, 0, 1, 0);
+            Position = UDim2.new(0, IconSpace, 0, 0);
+            Size = UDim2.new(1, -IconSpace, 1, 0);
             TextSize = 14;
             Text = Name;
             TextXAlignment = Enum.TextXAlignment.Center;
             ZIndex = 204;
             Parent = Entry.Button;
         })
+
+        if Icon then
+            Entry.Icon = Library:CreateIcon(Icon, {
+                AnchorPoint = Vector2.new(0, 0.5);
+                Position = UDim2.new(0, 9, 0.5, 0);
+                Size = UDim2.fromOffset(13, 13);
+                ZIndex = 204;
+                Parent = Entry.Button;
+            })
+        end
 
         local Region = Library:Create("TextButton", {
             BackgroundTransparency = 1;
@@ -8793,15 +8939,15 @@ do
 
     AddButton("Watermark",
         function() return Library.Watermark.Visible end,
-        function() Library:SetWatermarkVisibility(not Library.Watermark.Visible) end)
+        function() Library:SetWatermarkVisibility(not Library.Watermark.Visible) end, "tag")
 
     AddButton("Menu",
         function() return Library.Toggled end,
-        function() if Library.Toggle then Library:Toggle() end end)
+        function() if Library.Toggle then Library:Toggle() end end, "window")
 
     AddButton("Keybinds",
         function() return Library.KeybindFrame.Visible end,
-        function() Library.KeybindFrame.Visible = not Library.KeybindFrame.Visible end)
+        function() Library.KeybindFrame.Visible = not Library.KeybindFrame.Visible end, "keyboard")
 
     Measure()
     Refresh()
@@ -8817,8 +8963,8 @@ do
     Library.RefreshQuickBar = Refresh
 
     -- extra buttons, e.g. the skin changer panel
-    function Library.AddQuickBarButton(Name, Get, Toggle)
-        local Entry = AddButton(Name, Get, Toggle)
+    function Library.AddQuickBarButton(Name, Get, Toggle, Icon)
+        local Entry = AddButton(Name, Get, Toggle, Icon)
         Measure()
         Refresh()
         return Entry
@@ -9045,7 +9191,7 @@ do
     end
 
     --// Buttons used by the preview \\--
-    local function MakeButton(Parent, Label, Primary, Z, Props)
+    local function MakeButton(Parent, Label, Primary, Z, Props, Icon)
         local Frame, Stroke = Box(Props, Primary and "AccentColor" or "OutlineColor", 0.6)
         Frame.ZIndex = Z
         Frame.Parent = Parent
@@ -9070,6 +9216,23 @@ do
             Library.RegistryMap[Caption].Properties.TextColor3 = OnAccent
         end
 
+        local IconImage = nil
+
+        if Icon then
+            -- icon and text centred together
+            local Width = Library:GetTextBounds(Label, Library.Font, 13) + 17
+            IconImage = Library:CreateIcon(Icon, {
+                AnchorPoint = Vector2.new(0, 0.5);
+                Position = UDim2.new(0.5, -Width / 2, 0.5, 0);
+                Size = UDim2.fromOffset(12, 12);
+                ZIndex = Z + 1;
+                Parent = Frame;
+            })
+
+            Caption.Position = UDim2.fromOffset(17, 0)
+            Caption.Size = UDim2.new(1, -17, 1, 0)
+        end
+
         local Region = Library:Create("TextButton", {
             BackgroundTransparency = 1;
             Size = UDim2.fromScale(1, 1);
@@ -9086,6 +9249,7 @@ do
 
             Library:Animate(Frame, { BackgroundTransparency = Button.Enabled and 0 or (Primary and 0.65 or 0.3) })
             Library:Animate(Caption, { TextTransparency = Button.Enabled and 0 or 0.5 })
+            if IconImage then Library:Animate(IconImage, { ImageTransparency = Button.Enabled and 0 or 0.5 }) end
         end
 
         Region.MouseEnter:Connect(function()
@@ -9419,8 +9583,8 @@ do
                 Font = Library.Font;
                 PlaceholderColor3 = Color3.fromRGB(120, 120, 120);
                 PlaceholderText = "Search skins";
-                Position = UDim2.fromOffset(8, 0);
-                Size = UDim2.new(1, -16, 1, 0);
+                Position = UDim2.fromOffset(24, 0);
+                Size = UDim2.new(1, -30, 1, 0);
                 Text = "";
                 TextColor3 = Library.FontColor;
                 TextSize = 13;
@@ -9430,6 +9594,15 @@ do
             })
 
             Library:AddToRegistry(SearchBox, { TextColor3 = "FontColor"; Font = "Font"; })
+
+            Library:CreateIcon("search", {
+                AnchorPoint = Vector2.new(0, 0.5);
+                ImageTransparency = 0.35;
+                Position = UDim2.new(0, 8, 0.5, 0);
+                Size = UDim2.fromOffset(11, 11);
+                ZIndex = Z + 1;
+                Parent = SearchFrame;
+            })
 
             local Line = Library:Create("Frame", {
                 BackgroundColor3 = Library.OutlineColor;
@@ -9486,12 +9659,12 @@ do
             local RandomButton = MakeButton(Footer, "Random", false, Z, {
                 Position = UDim2.fromOffset(0, 26);
                 Size = UDim2.new(0.5, -3, 0, 24);
-            })
+            }, "dice")
 
-            local ResetAllButton = MakeButton(Footer, "Reset all", false, Z, {
+            local ResetAllButton = MakeButton(Footer, "Reset", false, Z, {
                 Position = UDim2.new(0.5, 3, 0, 26);
                 Size = UDim2.new(0.5, -3, 0, 24);
-            })
+            }, "reset")
 
             Library:AddToRegistry(ItemList, { ScrollBarImageColor3 = "AccentColor"; })
 
@@ -10251,9 +10424,17 @@ do
                     Parent = Shot;
                 })
 
+                Library:CreateIcon("lock", {
+                    AnchorPoint = Vector2.new(0.5, 1);
+                    Position = UDim2.new(0.5, 0, 0.5, 0);
+                    Size = UDim2.fromOffset(16, 16);
+                    ZIndex = Z + 4;
+                    Parent = Card.Lock;
+                })
+
                 Text({
-                    AnchorPoint = Vector2.new(0.5, 0.5);
-                    Position = UDim2.fromScale(0.5, 0.5);
+                    AnchorPoint = Vector2.new(0.5, 0);
+                    Position = UDim2.new(0.5, 0, 0.5, 3);
                     Size = UDim2.new(1, 0, 0, 14);
                     Text = "Locked";
                     TextSize = 12;
@@ -10310,10 +10491,45 @@ do
                     Parent = Fav;
                 })
 
+                -- a star once the icon has loaded; the diamond is the fallback
+                local Star = Library:CreateIcon(nil, {
+                    AnchorPoint = Vector2.new(0.5, 0.5);
+                    ImageTransparency = 1;
+                    Position = UDim2.fromScale(0.5, 0.5);
+                    Size = UDim2.fromOffset(14, 14);
+                    ZIndex = Z + 6;
+                    Parent = Fav;
+                }, "AccentColor")
+
+                local StarReady = Library.Icons["star"] and Library.Icons["star-filled"]
+                local StarShown = nil
+
                 function Card:RefreshFav()
                     local On = IsFav(Item, Skin)
-                    Library:Animate(Diamond, { BackgroundTransparency = On and 0 or 1 })
-                    Library:Animate(DiamondStroke, { Transparency = (On or Card.Hovering) and 0 or 1 })
+
+                    if StarReady then
+                        Diamond.Visible = false
+
+                        if StarShown ~= On then
+                            StarShown = On
+                            Library:SetIcon(Star, On and "star-filled" or "star")
+                        end
+
+                        Library:Animate(Star, { ImageTransparency = On and 0 or (Card.Hovering and 0.25 or 1) })
+                    else
+                        Library:Animate(Diamond, { BackgroundTransparency = On and 0 or 1 })
+                        Library:Animate(DiamondStroke, { Transparency = (On or Card.Hovering) and 0 or 1 })
+                    end
+                end
+
+                if not StarReady then
+                    -- fetch both, then switch over
+                    task.spawn(function()
+                        if Library:GetIcon("star") and Library:GetIcon("star-filled") and Star.Parent then
+                            StarReady = true
+                            Card:RefreshFav()
+                        end
+                    end)
                 end
 
                 FavButton.MouseButton1Click:Connect(function()
@@ -10701,7 +10917,7 @@ do
 
                     task.delay(2, function()
                         if os.clock() - ResetArmed >= 2 then
-                            ResetAllButton.Label.Text = "Reset all"
+                            ResetAllButton.Label.Text = "Reset"
                         end
                     end)
 
@@ -10709,7 +10925,7 @@ do
                 end
 
                 ResetArmed = 0
-                ResetAllButton.Label.Text = "Reset all"
+                ResetAllButton.Label.Text = "Reset"
                 Changer:Reset()
 
                 if View.Item then Select(View.Item, nil) end
@@ -10863,6 +11079,7 @@ do
                 Title = Info.Title,
                 Button = Info.Title,
                 Size = Vector2.new(640, 440),
+                Icon = "brush",
                 Open = false,
             })
 
@@ -10911,8 +11128,26 @@ do
                 Parent = Close;
             })
 
-            CloseRegion.MouseEnter:Connect(function() Library:Animate(Close, { TextTransparency = 0 }) end)
-            CloseRegion.MouseLeave:Connect(function() Library:Animate(Close, { TextTransparency = 0.4 }) end)
+            local CloseIcon = Library:CreateIcon(nil, {
+                AnchorPoint = Vector2.new(0.5, 0.5);
+                ImageTransparency = 0.4;
+                Position = UDim2.fromScale(0.5, 0.5);
+                Size = UDim2.fromOffset(13, 13);
+                ZIndex = 152;
+                Parent = Close;
+            })
+
+            Library:SetIcon(CloseIcon, "close", function() Close.TextTransparency = 1 end)
+
+            CloseRegion.MouseEnter:Connect(function()
+                Library:Animate(CloseIcon, { ImageTransparency = 0 })
+                if CloseIcon.Image == "" then Library:Animate(Close, { TextTransparency = 0 }) end
+            end)
+
+            CloseRegion.MouseLeave:Connect(function()
+                Library:Animate(CloseIcon, { ImageTransparency = 0.4 })
+                if CloseIcon.Image == "" then Library:Animate(Close, { TextTransparency = 0.4 }) end
+            end)
 
             local TitleLine = Library:Create("Frame", {
                 BackgroundColor3 = Library.OutlineColor;
@@ -10960,7 +11195,7 @@ do
             if Library.AddQuickBarButton then
                 Library.AddQuickBarButton(PanelInfo.Button, function() return Panel.Open end, function()
                     Panel:SetOpen(not Panel.Open)
-                end)
+                end, PanelInfo.Icon)
             end
 
             Panel:SetOpen(PanelInfo.Open)
@@ -11505,10 +11740,19 @@ function Library:CreateWindow(...)
         Library:RegisterCorner(SearchOuter, 0.6)
         Library:RegisterCorner(SearchInner, 0.6)
 
+        Library:CreateIcon("search", {
+            AnchorPoint = Vector2.new(0, 0.5);
+            ImageTransparency = 0.35;
+            Position = UDim2.new(0, 5, 0.5, 0);
+            Size = UDim2.fromOffset(11, 11);
+            ZIndex = 4;
+            Parent = SearchInner;
+        })
+
         SearchBox = Library:Create("TextBox", {
             BackgroundTransparency = 1;
-            Position = UDim2.new(0, 5, 0, 0);
-            Size = UDim2.new(1, -10, 1, 0);
+            Position = UDim2.new(0, 20, 0, 0);
+            Size = UDim2.new(1, -25, 1, 0);
             Font = Library.Font;
             PlaceholderColor3 = Color3.fromRGB(190, 190, 190);
             PlaceholderText = "Search...";
@@ -11570,14 +11814,29 @@ function Library:CreateWindow(...)
 
         local FavHovering = false
 
+        -- the star icon replaces the "*" once it has loaded
+        local FavIcon = Library:CreateIcon("star", {
+            AnchorPoint = Vector2.new(0.5, 0.5);
+            Position = UDim2.fromScale(0.5, 0.5);
+            Size = UDim2.fromOffset(14, 14);
+            ZIndex = 3;
+            Parent = FavButton;
+        })
+
+        Library:SetIcon(FavIcon, "star", function() FavLabel.Visible = false end)
+
         local function RefreshFavButton()
             local Key = (Library.FavoritesOnly or FavHovering) and "AccentColor" or "FontColor"
 
             Library:Animate(FavLabel, { TextColor3 = Library[Key] })
+            Library:Animate(FavIcon, { ImageColor3 = Library[Key] })
+            Library:SetIcon(FavIcon, Library.FavoritesOnly and "star-filled" or "star")
 
             if Library.RegistryMap[FavLabel] then
                 Library.RegistryMap[FavLabel].Properties.TextColor3 = Key
             end
+
+            Library.RegistryMap[FavIcon].Properties.ImageColor3 = Key
         end
 
         FavButton.MouseEnter:Connect(function() FavHovering = true  RefreshFavButton() end)
@@ -12225,7 +12484,7 @@ function Library:CreateWindow(...)
         return Dialog
     end
 
-    function Window:AddTab(Name)
+    function Window:AddTab(Name, Icon)
         local Tab = {
             Groupboxes = {};
             Tabboxes = {};
@@ -12244,7 +12503,8 @@ function Library:CreateWindow(...)
         }
 
         local TabButtonPadding = 20
-        local TabButtonWidth = Library:GetTextBounds(Tab.Name, Library.Font, 16)
+        local IconSpace = Icon and 19 or 0   -- 14px icon + 5px gap
+        local TabButtonWidth = Library:GetTextBounds(Tab.Name, Library.Font, 16) + IconSpace
 
         local TabButton = Library:Create("Frame", {
             BackgroundTransparency = 1;
@@ -12269,16 +12529,28 @@ function Library:CreateWindow(...)
         Library:RegisterCorner(TabUnderline, 0.4)
 
         table.insert(Library.FontCallbacks, function()
-            TabButton.Size = UDim2.new(0, Library:GetTextBounds(Tab.Name, Library.Font, 16) + TabButtonPadding, 1, 0)
+            TabButton.Size = UDim2.new(0, Library:GetTextBounds(Tab.Name, Library.Font, 16) + IconSpace + TabButtonPadding, 1, 0)
         end)
 
         local TabButtonLabel = Library:CreateLabel({
-            Position = UDim2.new(0, 0, 0, 0);
-            Size = UDim2.new(1, 0, 1, -1);
+            Position = UDim2.new(0, IconSpace, 0, 0);
+            Size = UDim2.new(1, -IconSpace, 1, -1);
             Text = Tab.Name;
             ZIndex = 1;
             Parent = TabButton;
         })
+
+        local TabIcon = nil
+
+        if Icon then
+            TabIcon = Library:CreateIcon(Icon, {
+                AnchorPoint = Vector2.new(0, 0.5);
+                Position = UDim2.new(0, TabButtonPadding / 2, 0.5, 0);
+                Size = UDim2.fromOffset(14, 14);
+                ZIndex = 1;
+                Parent = TabButton;
+            })
+        end
 
         -- kept so nothing downstream breaks, but a flat tab row has no seam to hide
         local Blocker = Library:Create("Frame", {
@@ -12305,6 +12577,11 @@ function Library:CreateWindow(...)
 
             if Library.RegistryMap[TabButtonLabel] then
                 Library.RegistryMap[TabButtonLabel].Properties.TextColor3 = Key
+            end
+
+            if TabIcon then
+                Library:Animate(TabIcon, { ImageColor3 = Library[Key] })
+                Library.RegistryMap[TabIcon].Properties.ImageColor3 = Key
             end
         end
 
@@ -13052,6 +13329,8 @@ end
                     ZIndex = 6;
                     Parent = BoxInner;
                 })
+
+                Library:AddCollapseChevron(CollapseArrow, function() return Groupbox.Collapsed end)
             end
 
             -- click collapses, dragging moves the box between the columns
@@ -13099,7 +13378,9 @@ end
                 Container.Visible = not Groupbox.Collapsed
 
                 if CollapseArrow then
-                    CollapseArrow.Text = Groupbox.Collapsed and "+" or "-"
+                    CollapseArrow.Text = CollapseArrow:GetAttribute("IconLoaded") and "" or (Groupbox.Collapsed and "+" or "-")
+                    local Chevron = CollapseArrow:FindFirstChild("Chevron")
+                    if Chevron then Library:Animate(Chevron, { Rotation = Groupbox.Collapsed and -90 or 0 }) end
                 end
 
                 Groupbox:Resize()
@@ -13390,6 +13671,8 @@ end
                         Parent = BoxInner;
                     })
 
+                    Library:AddCollapseChevron(CollapseArrow, function() return Tabbox.Collapsed end)
+
                     CollapseButton = Library:Create("TextButton", {
                         BackgroundTransparency = 1;
                         Position = UDim2.new(0, 0, 0, 2);
@@ -13596,7 +13879,9 @@ end
                 TabboxButtons.Visible = not Tabbox.Collapsed
 
                 if CollapseArrow then
-                    CollapseArrow.Text = Tabbox.Collapsed and "+" or "-"
+                    CollapseArrow.Text = CollapseArrow:GetAttribute("IconLoaded") and "" or (Tabbox.Collapsed and "+" or "-")
+                    local Chevron = CollapseArrow:FindFirstChild("Chevron")
+                    if Chevron then Library:Animate(Chevron, { Rotation = Tabbox.Collapsed and -90 or 0 }) end
                 end
 
                 local Active = Tabbox:GetActiveTab()
