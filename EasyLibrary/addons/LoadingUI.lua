@@ -94,6 +94,8 @@ local LoadingUI = {} do
             Parent = Inner;
         })
 
+        if Library.ApplyTitleFont then Library:ApplyTitleFont(TitleLabel) end
+
         local StatusLabel = Library:CreateLabel({
             BackgroundTransparency = 1;
             Position = UDim2.new(0, 12, 0, 34);
