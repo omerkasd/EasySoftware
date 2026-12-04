@@ -844,7 +844,7 @@ function Library:GetAccentTextColor()
     local Accent = Library.AccentColor
     local Light = 0.299 * Accent.R + 0.587 * Accent.G + 0.114 * Accent.B
 
-    return Light > 0.6 and Color3.fromRGB(18, 18, 18) or Color3.new(1, 1, 1)
+    return Light > 0.7 and Color3.fromRGB(18, 18, 18) or Color3.new(1, 1, 1)
 end
 
 --// Title font: window, key and loading titles can have their own font \\--
@@ -933,6 +933,7 @@ end
 
 --// Repo assets: icons and fonts live in EasyLibrary/assets on GitHub \\--
 Library.AssetBase = "https://raw.githubusercontent.com/omerkasd/EasySoftware/main/EasyLibrary/assets/"
+Library.AssetVersion = 2   -- bump when the art in assets/ is redrawn
 
 -- A font file you put in assets/fonts, e.g. Library:LoadAssetFont("WAM", "wam.ttf")
 function Library:LoadAssetFont(Name, FileName)
@@ -972,6 +973,10 @@ function Library:GetIcon(Name)
         local Dir = Root .. "/icons"
 
         if not isfolder(Root) then makefolder(Root) end
+        if not isfolder(Dir) then makefolder(Dir) end
+
+        -- the version keeps redrawn icons from being shadowed by old copies
+        Dir = Dir .. "/v" .. tostring(Library.AssetVersion)
         if not isfolder(Dir) then makefolder(Dir) end
 
         local Path = Dir .. "/" .. Name .. ".png"
@@ -11442,9 +11447,12 @@ do
 
         local Ok, Result = pcall(function()
             local Path = (Library.Folder or "EasyLibrary") .. "/assets"
+            local Versioned = Path .. "/v" .. tostring(Library.AssetVersion)
             local Parts = string.split(RelPath, "/")
 
             if not isfolder(Library.Folder or "EasyLibrary") then makefolder(Library.Folder or "EasyLibrary") end
+            if not isfolder(Path) then makefolder(Path) end
+            Path = Versioned
             if not isfolder(Path) then makefolder(Path) end
 
             for Index = 1, #Parts - 1 do
@@ -11641,6 +11649,14 @@ do
 
         Library.AccentColorDark = Library:GetDarkerColor(Library.AccentColor)
         Library:UpdateColorsUsingRegistry()
+
+        -- the theme's colour pickers show the colours actually in use
+        for _, Key in next, ColorKeys do
+            local Picker = Options[Key]
+            if Picker and Picker.SetValueRGB and Picker.Value ~= Library[Key] then
+                pcall(Picker.SetValueRGB, Picker, Library[Key])
+            end
+        end
     end
 
     --// Decorations \\--
@@ -11769,37 +11785,37 @@ do
 
             -- snow on the roof, frost in two corners, a hat on the corner
             Keep(Image({
-                Position = UDim2.new(0, 0, 0, -9);
+                Position = UDim2.new(0, 0, 0, -8);
                 ScaleType = Enum.ScaleType.Tile;
-                Size = UDim2.new(1, 0, 0, 20);
-                TileSize = UDim2.fromOffset(160, 20);
+                Size = UDim2.new(1, 0, 0, 16);
+                TileSize = UDim2.fromOffset(128, 16);
                 ZIndex = 62;
                 Parent = Window;
             }, "winter/cap"))
 
             Image({
-                ImageTransparency = 0.6;
-                Size = UDim2.fromOffset(90, 90);
+                ImageTransparency = 0.75;
+                Size = UDim2.fromOffset(70, 70);
                 ZIndex = 61;
                 Parent = Layer;
             }, "winter/frost")
 
             Image({
                 AnchorPoint = Vector2.new(1, 1);
-                ImageTransparency = 0.65;
+                ImageTransparency = 0.72;
                 Position = UDim2.fromScale(1, 1);
                 Rotation = 180;
-                Size = UDim2.fromOffset(80, 80);
+                Size = UDim2.fromOffset(70, 70);
                 ZIndex = 61;
                 Parent = Layer;
             }, "winter/frost")
 
             Keep(Image({
                 AnchorPoint = Vector2.new(0.5, 0.5);
-                Position = UDim2.fromOffset(6, -4);
-                Rotation = -24;
-                Size = UDim2.fromOffset(34, 34);
-                ZIndex = 63;
+                Position = UDim2.fromOffset(10, -9);
+                Rotation = -18;
+                Size = UDim2.fromOffset(40, 40);
+                ZIndex = 64;
                 Parent = Window;
             }, "winter/hat"))
 
@@ -11909,8 +11925,8 @@ do
 
             -- cobwebs in two corners
             Image({
-                ImageTransparency = 0.45;
-                Size = UDim2.fromOffset(84, 84);
+                ImageTransparency = 0.62;
+                Size = UDim2.fromOffset(78, 78);
                 ZIndex = 61;
                 Parent = Layer;
             }, "halloween/web")
@@ -11990,7 +12006,7 @@ do
                 BackgroundColor3 = Color3.fromRGB(220, 220, 220);
                 BackgroundTransparency = 0.55;
                 BorderSizePixel = 0;
-                Position = UDim2.new(0.8, 0, 0, 0);
+                Position = UDim2.new(1, -34, 0, 0);
                 Size = UDim2.fromOffset(1, 40);
                 ZIndex = 61;
                 Parent = Layer;
@@ -12006,9 +12022,10 @@ do
             }, "halloween/spider")
 
             OnFrame(function(_, Clock, Area)
-                local Length = 34 + (math.sin(Clock * 0.6) * 0.5 + 0.5) * 70
+                -- hangs at the right edge, never far into the menu
+                local Length = 18 + (math.sin(Clock * 0.6) * 0.5 + 0.5) * 46
                 Thread.Size = UDim2.fromOffset(1, Length)
-                Spider.Position = UDim2.fromOffset(Area.X * 0.8, Length)
+                Spider.Position = UDim2.fromOffset(Area.X - 34, Length)
                 Spider.Rotation = math.sin(Clock * 1.7) * 8
             end)
 
