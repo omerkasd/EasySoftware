@@ -9020,6 +9020,7 @@ do
         local Changer = {
             Type = "SkinChanger",
             Value = {},          -- [item name] = { Skin = name, Wear = 0..1 }
+            Favorites = {},      -- ["Item/Skin"] = true
             Callbacks = {},
             Views = {},
             Info = Info,
@@ -9028,7 +9029,7 @@ do
 
         --// Data \\--
         local Categories, ItemsByName = {}, {}
-        local RarityColor, RarityRank = {}, {}
+        local RarityColor, RarityRank, RarityList = {}, {}, {}
 
         local function Index()
             Categories, ItemsByName = Info.Categories, {}
@@ -9054,6 +9055,7 @@ do
             RarityColor, RarityRank = {}, {}
 
             local List = #Info.Rarities > 0 and Info.Rarities or DefaultRarities
+            RarityList = List
             for Rank, Rarity in next, List do
                 RarityColor[Rarity.Name] = Rarity.Color
                 RarityRank[Rarity.Name] = Rank
@@ -9154,6 +9156,91 @@ do
             end
         end
 
+        --// Favourites \\--
+        local function FavKey(ItemName, SkinName)
+            return tostring(ItemName) .. "/" .. tostring(SkinName)
+        end
+
+        local function FavouritesChanged()
+            for _, View in next, Changer.Views do
+                View:RefreshFavorites()
+            end
+
+            -- lets the config section see there is something to save
+            Library:SafeCallback(Changer.Changed, Changer.Value)
+        end
+
+        function Changer:IsFavorite(ItemName, SkinName)
+            return Changer.Favorites[FavKey(ItemName, SkinName)] == true
+        end
+
+        function Changer:SetFavorite(ItemName, SkinName, Favorite)
+            Changer.Favorites[FavKey(ItemName, SkinName)] = Favorite and true or nil
+            FavouritesChanged()
+        end
+
+        function Changer:SetFavorites(List)
+            Changer.Favorites = {}
+
+            for Key, On in next, typeof(List) == "table" and List or {} do
+                if On == true then Changer.Favorites[Key] = true end
+            end
+
+            FavouritesChanged()
+        end
+
+        --// Bulk \\--
+        -- A random unlocked skin and wear on every item.
+        function Changer:Randomize()
+            local New = {}
+
+            for Name, Item in next, ItemsByName do
+                local Pool = {}
+
+                for _, Skin in next, Item.Skins do
+                    if not Skin.Locked then table.insert(Pool, Skin) end
+                end
+
+                if #Pool > 0 then
+                    New[Name] = {
+                        Skin = Pool[math.random(1, #Pool)].Name,
+                        Wear = math.floor(math.random() * 1000) / 1000,
+                    }
+                end
+            end
+
+            Changer:SetValue(New)
+        end
+
+        -- Everything back to stock.
+        function Changer:Reset()
+            Changer:SetValue({})
+        end
+
+        -- Locked skins show a lock and can't be equipped from the menu.
+        function Changer:SetLocked(ItemName, SkinName, Locked)
+            local Item = ItemsByName[ItemName]
+            local Skin = Item and Item.SkinsByName[SkinName]
+            if not Skin then return end
+
+            Skin.Locked = Locked and true or nil
+
+            for _, View in next, Changer.Views do
+                View:RefreshLocks()
+            end
+        end
+
+        function Changer:CountEquipped()
+            local Equipped, Total = 0, 0
+
+            for Name in next, ItemsByName do
+                Total = Total + 1
+                if Changer.Value[Name] then Equipped = Equipped + 1 end
+            end
+
+            return Equipped, Total
+        end
+
         function Changer:OnChanged(Func)
             table.insert(Changer.Callbacks, Func)
             Library:SafeCallback(Func, Changer.Value)
@@ -9182,6 +9269,8 @@ do
                 Wear = 0,
                 Search = "",
                 Sort = "Rarity",
+                Favorites = false,   -- show only favourites
+                Rarity = nil,        -- show only this rarity
                 Dragging = false,
             }
 
@@ -9272,9 +9361,37 @@ do
                 CanvasSize = UDim2.new();
                 ScrollBarThickness = 2;
                 ScrollBarImageColor3 = Library.AccentColor;
-                Size = UDim2.new(0, 136, 1, 0);
+                Size = UDim2.new(0, 136, 1, -62);
                 ZIndex = Z;
                 Parent = Body;
+            })
+
+            -- under the list: how many are equipped, randomise, reset all
+            local Footer = Library:Create("Frame", {
+                AnchorPoint = Vector2.new(0, 1);
+                BackgroundTransparency = 1;
+                Position = UDim2.fromScale(0, 1);
+                Size = UDim2.new(0, 130, 0, 54);
+                ZIndex = Z;
+                Parent = Body;
+            })
+
+            local CounterLabel = Text({
+                Size = UDim2.new(1, 0, 0, 16);
+                TextSize = 12;
+                TextTransparency = 0.4;
+                ZIndex = Z;
+                Parent = Footer;
+            })
+
+            local RandomButton = MakeButton(Footer, "Random", false, Z, {
+                Position = UDim2.fromOffset(0, 26);
+                Size = UDim2.new(0.5, -3, 0, 24);
+            })
+
+            local ResetAllButton = MakeButton(Footer, "Reset all", false, Z, {
+                Position = UDim2.new(0.5, 3, 0, 26);
+                Size = UDim2.new(0.5, -3, 0, 24);
             })
 
             Library:AddToRegistry(ItemList, { ScrollBarImageColor3 = "AccentColor"; })
@@ -9515,7 +9632,7 @@ do
             })
 
             local CountLabel = Text({
-                Size = UDim2.new(1, -110, 1, 0);
+                Size = UDim2.new(1, -90 - (#RarityList * 14) - 90, 1, 0);
                 TextSize = 12;
                 TextTransparency = 0.45;
                 ZIndex = Z;
@@ -9525,7 +9642,7 @@ do
             local SortButton = Text({
                 AnchorPoint = Vector2.new(1, 0);
                 Position = UDim2.fromScale(1, 0);
-                Size = UDim2.new(0, 110, 1, 0);
+                Size = UDim2.new(0, 80, 1, 0);
                 TextSize = 12;
                 TextXAlignment = Enum.TextXAlignment.Right;
                 ZIndex = Z;
@@ -9538,6 +9655,48 @@ do
                 Text = "";
                 ZIndex = Z + 1;
                 Parent = SortButton;
+            })
+
+            -- one dot per rarity; click to show only that one, again to clear
+            local DotsWidth = #RarityList * 14
+            local RarityDots = {}
+
+            local Dots = Library:Create("Frame", {
+                AnchorPoint = Vector2.new(1, 0);
+                BackgroundTransparency = 1;
+                Position = UDim2.new(1, -88, 0, 0);
+                Size = UDim2.new(0, DotsWidth, 1, 0);
+                ZIndex = Z;
+                Parent = GridHeader;
+            })
+
+            Library:Create("UIListLayout", {
+                Padding = UDim.new(0, 4);
+                FillDirection = Enum.FillDirection.Horizontal;
+                HorizontalAlignment = Enum.HorizontalAlignment.Right;
+                VerticalAlignment = Enum.VerticalAlignment.Center;
+                SortOrder = Enum.SortOrder.LayoutOrder;
+                Parent = Dots;
+            })
+
+            local FavToggle = Text({
+                AnchorPoint = Vector2.new(1, 0);
+                Position = UDim2.new(1, -88 - DotsWidth - 10, 0, 0);
+                Size = UDim2.new(0, 70, 1, 0);
+                Text = "Favourites";
+                TextSize = 12;
+                TextTransparency = 0.4;
+                TextXAlignment = Enum.TextXAlignment.Right;
+                ZIndex = Z;
+                Parent = GridHeader;
+            })
+
+            local FavRegion = Library:Create("TextButton", {
+                BackgroundTransparency = 1;
+                Size = UDim2.fromScale(1, 1);
+                Text = "";
+                ZIndex = Z + 1;
+                Parent = FavToggle;
             })
 
             local Grid = Library:Create("ScrollingFrame", {
@@ -9643,7 +9802,9 @@ do
 
                 local Entry = EquippedEntry(Item)
 
-                if Skin == nil then
+                if Skin and Skin.Locked then
+                    EquipButton:SetEnabled(false, "Locked")
+                elseif Skin == nil then
                     EquipButton:SetEnabled(Entry ~= nil, Entry and "Use stock" or "Stock in use")
                 elseif Entry and Entry.Skin == Skin.Name then
                     local Same = not Info.Wear or math.abs((Entry.Wear or 0) - View.Wear) < 0.0005
@@ -9699,7 +9860,7 @@ do
             --// Categories \\--
             local function RefreshCategories()
                 for _, Entry in next, CategoryButtons do
-                    local Active = Entry.Category == View.Category and View.Search == ""
+                    local Active = Entry.Category == View.Category and View.Search == "" and not View.Favorites
                     local Key = (Active or Entry.Hovering) and "AccentColor" or "FontColor"
 
                     Library:Animate(Entry.Label, { TextColor3 = Library[Key], TextTransparency = Active and 0 or (Entry.Hovering and 0 or 0.3) })
@@ -9775,8 +9936,20 @@ do
                     end
 
                     Text({
+                        AnchorPoint = Vector2.new(1, 0);
+                        Position = UDim2.new(1, -7, 0, 5);
+                        Size = UDim2.fromOffset(24, 15);
+                        Text = tostring(#Item.Skins);
+                        TextSize = 11;
+                        TextTransparency = 0.6;
+                        TextXAlignment = Enum.TextXAlignment.Right;
+                        ZIndex = Z + 1;
+                        Parent = Row.Frame;
+                    })
+
+                    Text({
                         Position = UDim2.fromOffset(TextLeft, 5);
-                        Size = UDim2.new(1, -TextLeft - 6, 0, 15);
+                        Size = UDim2.new(1, -TextLeft - 32, 0, 15);
                         Text = Item.Name;
                         TextSize = 13;
                         ZIndex = Z + 1;
@@ -9817,11 +9990,16 @@ do
                     Region.MouseLeave:Connect(function() Row.Hovering = false RefreshItems() end)
 
                     Region.MouseButton1Click:Connect(function()
-                        if View.Item == Item and View.Search == "" then return end
+                        if View.Item == Item and View.Search == "" and not View.Favorites then return end
 
                         if View.Search ~= "" then
                             View.Search = ""
                             SearchBox.Text = ""
+                        end
+
+                        if View.Favorites then
+                            View.Favorites = false
+                            View.UpdateFilters()
                         end
 
                         local Entry = EquippedEntry(Item)
@@ -9843,6 +10021,10 @@ do
                 for _, Card in next, Cards do
                     Card.Badge.Visible = IsEquipped(Card.Item, Card.Skin) and (Card.Skin ~= nil or View.Search == "")
                 end
+            end
+
+            local function IsFav(Item, Skin)
+                return Skin ~= nil and Changer:IsFavorite(Item.Name, Skin.Name)
             end
 
             local LastClick = { Card = nil, Time = 0 }
@@ -9872,6 +10054,24 @@ do
                     Rotation = 90;
                     Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(150, 150, 150));
                     Parent = Shot;
+                })
+
+                -- a soft glow of the rarity colour from the bottom of the shot
+                local Glow = Library:Create("Frame", {
+                    AnchorPoint = Vector2.new(0, 1);
+                    BackgroundColor3 = Colour;
+                    BackgroundTransparency = Skin and 0.5 or 1;
+                    BorderSizePixel = 0;
+                    Position = UDim2.fromScale(0, 1);
+                    Size = UDim2.fromScale(1, 0.45);
+                    ZIndex = Z + 1;
+                    Parent = Shot;
+                })
+
+                Library:Create("UIGradient", {
+                    Rotation = 90;
+                    Transparency = NumberSequence.new(1, 0.3);
+                    Parent = Glow;
                 })
 
                 Card.Display = MakeDisplay(Shot, Z + 2, 30)
@@ -9938,7 +10138,93 @@ do
                     Parent = Card.Badge;
                 })
 
+                -- locked: dimmed with a label, can still be previewed
+                Card.Lock = Library:Create("Frame", {
+                    BackgroundColor3 = Color3.new(0, 0, 0);
+                    BackgroundTransparency = 0.45;
+                    BorderSizePixel = 0;
+                    Size = UDim2.fromScale(1, 1);
+                    Visible = false;
+                    ZIndex = Z + 3;
+                    Parent = Shot;
+                })
+
+                Text({
+                    AnchorPoint = Vector2.new(0.5, 0.5);
+                    Position = UDim2.fromScale(0.5, 0.5);
+                    Size = UDim2.new(1, 0, 0, 14);
+                    Text = "Locked";
+                    TextSize = 12;
+                    TextXAlignment = Enum.TextXAlignment.Center;
+                    ZIndex = Z + 4;
+                    Parent = Card.Lock;
+                })
+
+                function Card:RefreshLock()
+                    Card.Lock.Visible = Skin ~= nil and Skin.Locked == true
+                end
+
+                Card:RefreshLock()
+
+                -- favourite: a small diamond in the corner; shows on hover
+                local Fav = Library:Create("Frame", {
+                    AnchorPoint = Vector2.new(1, 0);
+                    BackgroundTransparency = 1;
+                    Position = UDim2.new(1, -6, 0, 6);
+                    Size = UDim2.fromOffset(18, 18);
+                    Visible = Skin ~= nil;
+                    ZIndex = Z + 6;
+                    Parent = Card.Frame;
+                })
+
+                local Diamond = Library:Create("Frame", {
+                    AnchorPoint = Vector2.new(0.5, 0.5);
+                    BackgroundColor3 = Library.AccentColor;
+                    BackgroundTransparency = 1;
+                    BorderSizePixel = 0;
+                    Position = UDim2.fromScale(0.5, 0.5);
+                    Rotation = 45;
+                    Size = UDim2.fromOffset(8, 8);
+                    ZIndex = Z + 6;
+                    Parent = Fav;
+                })
+
+                Library:AddToRegistry(Diamond, { BackgroundColor3 = "AccentColor"; })
+
+                local DiamondStroke = Library:Create("UIStroke", {
+                    Color = Library.AccentColor;
+                    Thickness = 1;
+                    Transparency = 1;
+                    Parent = Diamond;
+                })
+
+                Library:AddToRegistry(DiamondStroke, { Color = "AccentColor"; })
+
+                local FavButton = Library:Create("TextButton", {
+                    BackgroundTransparency = 1;
+                    Size = UDim2.fromScale(1, 1);
+                    Text = "";
+                    ZIndex = Z + 7;
+                    Parent = Fav;
+                })
+
+                function Card:RefreshFav()
+                    local On = IsFav(Item, Skin)
+                    Library:Animate(Diamond, { BackgroundTransparency = On and 0 or 1 })
+                    Library:Animate(DiamondStroke, { Transparency = (On or Card.Hovering) and 0 or 1 })
+                end
+
+                FavButton.MouseButton1Click:Connect(function()
+                    if not Skin then return end
+                    Changer:SetFavorite(Item.Name, Skin.Name, not IsFav(Item, Skin))
+                end)
+
+                -- pops in, grows a touch under the mouse
+                local Scale = Library:Create("UIScale", { Scale = 0.9; Parent = Card.Frame; })
+
                 local function Paint()
+                    Card:RefreshFav()
+
                     local On = Card.Selected or Card.Hovering
                     Library:Animate(Card.Stroke, {
                         Color = On and Library.AccentColor or Library.OutlineColor,
@@ -9960,8 +10246,16 @@ do
                     Parent = Card.Frame;
                 })
 
-                Region.MouseEnter:Connect(function() Card.Hovering = true Paint() end)
-                Region.MouseLeave:Connect(function() Card.Hovering = false Paint() end)
+                local function Hover(On)
+                    if Card.Hovering == On then return end
+                    Card.Hovering = On
+                    Library:Animate(Scale, { Scale = On and 1.03 or 1 })
+                    Paint()
+                end
+
+                Region.MouseEnter:Connect(function() Hover(true) end)
+                Region.MouseLeave:Connect(function() Hover(false) end)
+                FavButton.MouseEnter:Connect(function() Hover(true) end)
 
                 -- click previews, double-click equips, right-click equips or removes
                 Region.MouseButton1Click:Connect(function()
@@ -9976,7 +10270,7 @@ do
 
                     Select(Item, Skin)
 
-                    if Double then
+                    if Double and not (Skin and Skin.Locked) then
                         if Skin then
                             Changer:Equip(Item.Name, Skin.Name, View.Wear)
                         else
@@ -9986,6 +10280,8 @@ do
                 end)
 
                 Region.MouseButton2Click:Connect(function()
+                    if Skin and Skin.Locked then return end
+
                     if Skin and not IsEquipped(Item, Skin) then
                         Changer:Equip(Item.Name, Skin.Name, tonumber(Skin.Wear) or 0.05)
                     else
@@ -9994,6 +10290,14 @@ do
                 end)
 
                 Card:SetSelected(View.Item == Item and View.Selected == Skin)
+
+                -- stagger the pop-in a little per card
+                task.delay(math.min(Order, 12) * 0.018, function()
+                    if Scale.Parent then
+                        Library:Animate(Scale, { Scale = Card.Hovering and 1.03 or 1 }, 1.4)
+                    end
+                end)
+
                 table.insert(Cards, Card)
                 return Card
             end
@@ -10019,42 +10323,64 @@ do
                 SortButton.Text = "Sort: " .. string.lower(View.Sort)
 
                 local Query = string.lower(View.Search)
+                local Global = Query ~= "" or View.Favorites
                 local List = {}
 
-                if Query ~= "" then
-                    -- search runs over every item in every category
+                local function Keep(Item, Skin)
+                    if View.Rarity and Skin.Rarity ~= View.Rarity then return false end
+                    if View.Favorites and not IsFav(Item, Skin) then return false end
+
+                    if Query ~= "" then
+                        return string.find(string.lower(Item.Name), Query, 1, true) ~= nil
+                            or string.find(string.lower(Skin.Name), Query, 1, true) ~= nil
+                    end
+
+                    return true
+                end
+
+                if Global then
+                    -- search and favourites run over every item in every category
                     for _, Category in next, Categories do
                         for _, Item in next, Category.Items do
-                            local ItemHit = string.find(string.lower(Item.Name), Query, 1, true) ~= nil
-
                             for _, Skin in next, Item.Skins do
-                                if ItemHit or string.find(string.lower(Skin.Name), Query, 1, true) then
+                                if Keep(Item, Skin) then
                                     table.insert(List, { Item = Item, Skin = Skin })
                                 end
                             end
                         end
                     end
-
-                    SortSkins(List)
-                    CountLabel.Text = #List .. " result" .. (#List == 1 and "" or "s") .. " for \"" .. View.Search .. "\""
                 elseif View.Item then
                     for _, Skin in next, View.Item.Skins do
-                        table.insert(List, { Item = View.Item, Skin = Skin })
+                        if Keep(View.Item, Skin) then
+                            table.insert(List, { Item = View.Item, Skin = Skin })
+                        end
                     end
 
-                    SortSkins(List)
-                    CountLabel.Text = View.Item.Name .. "  ·  " .. #List .. " skin" .. (#List == 1 and "" or "s")
+                    -- the stock card, unless a filter is on
+                    if not View.Rarity then
+                        MakeCard(View.Item, nil, 0, false)
+                    end
+                end
 
-                    MakeCard(View.Item, nil, 0, false)
+                SortSkins(List)
+
+                local Plural = #List == 1 and "" or "s"
+                if Query ~= "" then
+                    CountLabel.Text = #List .. " result" .. Plural
+                elseif View.Favorites then
+                    CountLabel.Text = #List .. " favourite" .. Plural
+                elseif View.Item then
+                    CountLabel.Text = View.Item.Name .. "  ·  " .. #List .. " skin" .. Plural
                 else
                     CountLabel.Text = ""
                 end
 
                 for Order, Entry in next, List do
-                    MakeCard(Entry.Item, Entry.Skin, Order, Query ~= "")
+                    MakeCard(Entry.Item, Entry.Skin, Order, Global)
                 end
 
-                EmptyGrid.Visible = #Cards == 0 and Query ~= ""
+                EmptyGrid.Text = View.Favorites and Query == "" and "No favourites yet" or "Nothing matches"
+                EmptyGrid.Visible = #Cards == 0 and (Global or View.Rarity ~= nil)
                 Grid.CanvasPosition = Vector2.zero
                 RefreshCards()
             end
@@ -10123,7 +10449,9 @@ do
             function View:SetCategory(Category)
                 View.Category = Category
                 View.Search = ""
+                View.Favorites = false
                 SearchBox.Text = ""
+                if View.UpdateFilters then View.UpdateFilters() end
 
                 local First = Category and Category.Items[1]
                 local Entry = EquippedEntry(First)
@@ -10136,9 +10464,47 @@ do
                 ItemList.CanvasPosition = Vector2.zero
             end
 
+            local function RefreshCounter()
+                local Equipped, Total = Changer:CountEquipped()
+                CounterLabel.Text = Equipped .. " / " .. Total .. " equipped"
+            end
+
+            local function RefreshFilters()
+                Library:Animate(FavToggle, {
+                    TextColor3 = View.Favorites and Library.AccentColor or Library.FontColor,
+                    TextTransparency = View.Favorites and 0 or 0.4,
+                })
+                Library.RegistryMap[FavToggle].Properties.TextColor3 = View.Favorites and "AccentColor" or "FontColor"
+
+                for _, Dot in next, RarityDots do
+                    local On = View.Rarity == Dot.Name
+                    Library:Animate(Dot.Frame, {
+                        BackgroundTransparency = (View.Rarity == nil or On) and 0 or 0.7,
+                        Size = On and UDim2.fromOffset(12, 12) or UDim2.fromOffset(9, 9),
+                    })
+                    Dot.Stroke.Transparency = On and 0 or 1
+                end
+            end
+
+            View.UpdateFilters = RefreshFilters
+
             function View:RefreshEquipped()
                 RefreshItems()
                 RefreshCards()
+                RefreshPreviewInfo()
+                RefreshCounter()
+            end
+
+            function View:RefreshFavorites()
+                if View.Favorites then
+                    RefreshGrid()
+                else
+                    for _, Card in next, Cards do Card:RefreshFav() end
+                end
+            end
+
+            function View:RefreshLocks()
+                for _, Card in next, Cards do Card:RefreshLock() end
                 RefreshPreviewInfo()
             end
 
@@ -10162,6 +10528,89 @@ do
 
             SearchBox.FocusLost:Connect(function()
                 Library:Animate(SearchFrame:FindFirstChildOfClass("UIStroke"), { Color = Library.OutlineColor })
+            end)
+
+            FavRegion.MouseButton1Click:Connect(function()
+                View.Favorites = not View.Favorites
+                RefreshFilters()
+                RefreshGrid()
+                RefreshCategories()
+            end)
+
+            for Order, Rarity in next, RarityList do
+                local Dot = { Name = Rarity.Name }
+
+                local Slot = Library:Create("Frame", {
+                    BackgroundTransparency = 1;
+                    LayoutOrder = Order;
+                    Size = UDim2.fromOffset(10, 14);
+                    ZIndex = Z;
+                    Parent = Dots;
+                })
+
+                Dot.Frame = Library:Create("Frame", {
+                    AnchorPoint = Vector2.new(0.5, 0.5);
+                    BackgroundColor3 = Rarity.Color;
+                    BorderSizePixel = 0;
+                    Position = UDim2.fromScale(0.5, 0.5);
+                    Size = UDim2.fromOffset(9, 9);
+                    ZIndex = Z;
+                    Parent = Slot;
+                })
+
+                Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = Dot.Frame; })
+                Dot.Stroke = Library:Create("UIStroke", { Color = Color3.new(1, 1, 1); Transparency = 1; Parent = Dot.Frame; })
+
+                local Region = Library:Create("TextButton", {
+                    BackgroundTransparency = 1;
+                    Size = UDim2.fromScale(1, 1);
+                    Text = "";
+                    ZIndex = Z + 1;
+                    Parent = Slot;
+                })
+
+                Library:AddToolTip(Rarity.Name, nil, Region)
+
+                Region.MouseButton1Click:Connect(function()
+                    View.Rarity = View.Rarity ~= Rarity.Name and Rarity.Name or nil
+                    RefreshFilters()
+                    RefreshGrid()
+                end)
+
+                table.insert(RarityDots, Dot)
+            end
+
+            RandomButton.Region.MouseButton1Click:Connect(function()
+                Changer:Randomize()
+
+                if View.Item then
+                    local Entry = EquippedEntry(View.Item)
+                    Select(View.Item, Entry and View.Item.SkinsByName[Entry.Skin] or nil)
+                end
+            end)
+
+            -- reset all asks once: the first click arms it for two seconds
+            local ResetArmed = 0
+
+            ResetAllButton.Region.MouseButton1Click:Connect(function()
+                if os.clock() - ResetArmed > 2 then
+                    ResetArmed = os.clock()
+                    ResetAllButton.Label.Text = "Sure?"
+
+                    task.delay(2, function()
+                        if os.clock() - ResetArmed >= 2 then
+                            ResetAllButton.Label.Text = "Reset all"
+                        end
+                    end)
+
+                    return
+                end
+
+                ResetArmed = 0
+                ResetAllButton.Label.Text = "Reset all"
+                Changer:Reset()
+
+                if View.Item then Select(View.Item, nil) end
             end)
 
             SortRegion.MouseButton1Click:Connect(function()
@@ -10276,6 +10725,8 @@ do
 
             View:Rebuild()
             FitGrid()
+            RefreshFilters()
+            RefreshCounter()
 
             table.insert(Changer.Views, View)
             return View
