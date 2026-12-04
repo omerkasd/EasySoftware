@@ -3834,7 +3834,6 @@ do
                             Library:UpdateDependencyGroupboxes()
                             Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
                             Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
-                            Library:PlaySound("Click")
 
                             Library:AttemptSave()
                         end
@@ -4027,7 +4026,6 @@ do
             end
 
             if (Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame()) or Input.UserInputType == Enum.UserInputType.Touch then
-                Library:PlaySound("Click")
 
                 if ListOuter.Visible then
                     Dropdown:CloseDropdown()
@@ -4422,14 +4420,12 @@ do
                     task.defer(rawset, Button, "Locked", false)
 
                     if clicked then
-                        Library:PlaySound("Click")
                         Library:SafeCallback(Button.Func)
                     end
 
                     return
                 end
 
-                Library:PlaySound("Click")
                 Library:SafeCallback(Button.Func)
             end)
         end
@@ -5055,7 +5051,6 @@ do
                 end
 
                 Toggle:SetValue(not Toggle.Value) -- Why was it not like this from the start?
-                Library:PlaySound("Toggle")
                 Library:AttemptSave()
             end
         end)
@@ -5237,8 +5232,8 @@ do
             Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = Track; })
 
             Fill.Parent = Track
+            -- kept in the tree (the registry drops anything taken out of it), just hidden
             HideBorderRight.Visible = false
-            HideBorderRight.Parent = nil
             local FillCorner = Fill:FindFirstChildOfClass("UICorner")
             if FillCorner then FillCorner.CornerRadius = UDim.new(1, 0) end
 
@@ -5305,7 +5300,9 @@ do
             Fill.BackgroundColor3 = Slider.Disabled and Library.DisabledAccentColor or Library.AccentColor
             Fill.BorderColor3 = Slider.Disabled and Library.DisabledOutlineColor or Library.AccentColorDark
 
-            Library.RegistryMap[HideBorderRight].Properties.BackgroundColor3 = Slider.Disabled and "DisabledAccentColor" or "AccentColor"
+            if Library.RegistryMap[HideBorderRight] then
+                Library.RegistryMap[HideBorderRight].Properties.BackgroundColor3 = Slider.Disabled and "DisabledAccentColor" or "AccentColor"
+            end
 
             Library.RegistryMap[Fill].Properties.BackgroundColor3 = Slider.Disabled and "DisabledAccentColor" or "AccentColor"
             Library.RegistryMap[Fill].Properties.BorderColor3 = Slider.Disabled and "DisabledOutlineColor" or "AccentColorDark"
@@ -5941,7 +5938,6 @@ do
                             Library:UpdateDependencyGroupboxes()
                             Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
                             Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
-                            Library:PlaySound("Click")
 
                             Library:AttemptSave()
                         end
@@ -6134,7 +6130,6 @@ do
             end
 
             if (Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame()) or Input.UserInputType == Enum.UserInputType.Touch then
-                Library:PlaySound("Click")
 
                 if ListOuter.Visible then
                     Dropdown:CloseDropdown()
@@ -8748,9 +8743,11 @@ end
 
 --// Watermark \\--
 do
+    -- top right: the top left is under Roblox's own buttons
     local WatermarkOuter = Library:Create("Frame", {
+        AnchorPoint = Vector2.new(1, 0);
         BorderColor3 = Color3.new(0, 0, 0);
-        Position = UDim2.new(0, 100, 0, -25);
+        Position = UDim2.new(1, -12, 0, -25);
         Size = UDim2.new(0, 213, 0, 20);
         ZIndex = 200;
         Visible = false;
@@ -11271,7 +11268,7 @@ do
             if LastSpin < 1 / 30 then return end
 
             for _, View in next, Changer.Views do
-                View:Spin(LastSpin)
+                pcall(View.Spin, View, LastSpin)
             end
 
             LastSpin = 0
@@ -11477,90 +11474,6 @@ do
     end
 end
 
---// Sounds: menu clicks, toggles, tabs, notifications \\--
--- Files live in assets/sounds/<pack>/, named after Library.SoundFiles.
--- A missing file just stays silent.
-do
-    Library.SoundsEnabled = true
-    Library.SoundVolume = 0.5
-    Library.SoundPack = "default"
-    Library.SoundPacks = { "default" }    -- add the folder names you put in assets/sounds
-    Library.SoundFiles = {
-        Click = "click.mp3",      -- buttons, dropdowns, skin cards
-        Toggle = "toggle.mp3",    -- toggles
-        Tab = "tab.mp3",          -- tabs and sub tabs
-        Notify = "notify.mp3",    -- notifications
-        Open = "open.mp3",        -- menu opened
-    }
-
-    local Overrides = {}      -- event -> id / url / file name
-    local Players = {}        -- event -> Sound
-    local LastPlayed = {}
-
-    -- Source: "rbxassetid://123", a url, or a file name inside the current pack.
-    -- nil puts the pack's own file back.
-    function Library:SetSound(Event, Source)
-        Overrides[Event] = Source
-    end
-
-    function Library:SetSoundsEnabled(Enabled)
-        Library.SoundsEnabled = Enabled ~= false
-    end
-
-    function Library:SetSoundVolume(Volume)
-        Library.SoundVolume = math.clamp(tonumber(Volume) or 0.5, 0, 1)
-    end
-
-    function Library:SetSoundPack(Pack)
-        Library.SoundPack = tostring(Pack or "default")
-    end
-
-    local function Resolve(Event)
-        local Source = Overrides[Event] or Library.SoundFiles[Event]
-        if typeof(Source) ~= "string" or Source == "" then return nil end
-
-        if string.find(Source, "://", 1, true) then return Source end
-        if string.match(Source, "^%d+$") then return "rbxassetid://" .. Source end
-
-        return Library:GetAsset("sounds/" .. Library.SoundPack .. "/" .. Source, true)
-    end
-
-    function Library:PlaySound(Event)
-        if not Library.SoundsEnabled or Library.Unloaded then return end
-
-        -- a burst of the same sound in one moment plays once
-        local Now = os.clock()
-        if LastPlayed[Event] and Now - LastPlayed[Event] < 0.05 then return end
-        LastPlayed[Event] = Now
-
-        task.spawn(function()
-            local Id = Resolve(Event)
-            if not Id then return end
-
-            local Sound = Players[Event]
-
-            if not Sound or not Sound.Parent then
-                Sound = Instance.new("Sound")
-                Sound.Name = "EasyLibrary" .. Event
-                Sound.Parent = ScreenGui
-                Players[Event] = Sound
-            end
-
-            if Sound.SoundId ~= Id then Sound.SoundId = Id end
-            Sound.Volume = Library.SoundVolume
-            Sound.TimePosition = 0
-            Sound:Play()
-        end)
-    end
-
-    -- fetch the current pack in the background
-    function Library:PreloadSounds()
-        for Event in next, Library.SoundFiles do
-            task.spawn(Resolve, Event)
-        end
-    end
-end
-
 --// Cursor: drawn as an image while the menu is open \\--
 do
     Library.CursorStyle = "Arrow"
@@ -11644,7 +11557,19 @@ do
         if not Loaded then LoadStyle() end
         OldIcon = InputService.MouseIconEnabled
 
+        local Step
+
         RunService:BindToRenderStep(Binding, Enum.RenderPriority.Camera.Value - 1, function()
+            -- an error here would repeat every frame; give the mouse back instead
+            local Ok, Error = pcall(Step)
+            if not Ok then
+                warn("[EasyLibrary] cursor stopped: " .. tostring(Error))
+                Library.ShowCustomCursor = false
+                Stop()
+            end
+        end)
+
+        Step = function()
             if not Library.Toggled or Library.Unloaded or not ScreenGui.Parent then
                 Stop()
                 return
@@ -11664,7 +11589,7 @@ do
                 CursorImage.Position = UDim2.fromOffset(Mouse.X, Mouse.Y)
                 CursorImage.ImageColor3 = Library.CursorColor or Library.AccentColor
             end
-        end)
+        end
     end
 
     LoadStyle()
@@ -11746,7 +11671,7 @@ do
         Library:Create(Label, Props)
 
         task.spawn(function()
-            local Id = Library:GetAsset("seasonal/" .. Asset .. ".png")
+            local Id = Library:GetAsset("seasons/" .. Asset .. ".png")
             if Id and Label.Parent then Label.Image = Id end
         end)
 
@@ -11759,168 +11684,416 @@ do
         local Season = Library.Season
         if not Season or not Library.SeasonEffects or not Window then return end
 
-        Decor = { Instances = {}, Particles = {}, Lights = {}, Flyers = {} }
+        Decor = { Instances = {}, Updates = {} }
 
-        local Layer = Library:Create("Frame", {
+        local function Keep(Instance)
+            table.insert(Decor.Instances, Instance)
+            return Instance
+        end
+
+        local function OnFrame(Func)
+            table.insert(Decor.Updates, Func)
+        end
+
+        local Rng = Random.new()
+
+        -- everything inside the window goes on one clipped layer
+        local Layer = Keep(Library:Create("Frame", {
             BackgroundTransparency = 1;
             ClipsDescendants = true;
             Name = "SeasonLayer";
             Size = UDim2.fromScale(1, 1);
             ZIndex = 60;
             Parent = Window;
-        })
+        }))
 
-        table.insert(Decor.Instances, Layer)
+        -- a soft tint around the edges of the window
+        Image({
+            ImageColor3 = Season == "Winter" and Color3.fromRGB(170, 215, 255) or Color3.fromRGB(130, 60, 190);
+            ImageTransparency = 0.8;
+            ScaleType = Enum.ScaleType.Slice;
+            SliceCenter = Rect.new(44, 44, 84, 84);
+            Size = UDim2.fromScale(1, 1);
+            ZIndex = 60;
+            Parent = Layer;
+        }, "vignette")
 
-        local Random = Random.new()
+        --// Falling things \\--
+        local Particles = {}
 
-        -- falling things: snow in winter, leaves in autumn
-        local Count = Season == "Winter" and 30 or 14
-        local Asset = Season == "Winter" and "snowflake" or "leaf"
-        local LeafColours = { Color3.fromRGB(230, 120, 30), Color3.fromRGB(190, 70, 30), Color3.fromRGB(240, 170, 50), Color3.fromRGB(150, 60, 40) }
+        local function Fall(Count, Asset, MinSize, MaxSize, MinSpeed, MaxSpeed, MinFade, MaxFade, Spin, Colours)
+            for _ = 1, Count do
+                local Size = Rng:NextNumber(MinSize, MaxSize)
 
-        for _ = 1, Count do
-            local Size = Season == "Winter" and Random:NextNumber(5, 11) or Random:NextNumber(10, 16)
-
-            local Particle = {
-                X = Random:NextNumber(0, 1),
-                Y = Random:NextNumber(-0.1, 1),
-                Speed = Season == "Winter" and Random:NextNumber(18, 45) or Random:NextNumber(25, 50),
-                Sway = Random:NextNumber(6, 18),
-                Phase = Random:NextNumber(0, math.pi * 2),
-                Spin = Random:NextNumber(-90, 90),
-                Size = Size,
-            }
-
-            Particle.Image = Image({
-                AnchorPoint = Vector2.new(0.5, 0.5);
-                ImageColor3 = Season == "Winter" and Color3.new(1, 1, 1) or LeafColours[Random:NextInteger(1, #LeafColours)];
-                ImageTransparency = Season == "Winter" and Random:NextNumber(0.25, 0.65) or Random:NextNumber(0.2, 0.45);
-                Size = UDim2.fromOffset(Size, Size);
-                ZIndex = 60;
-                Parent = Layer;
-            }, Asset)
-
-            table.insert(Decor.Particles, Particle)
+                table.insert(Particles, {
+                    X = Rng:NextNumber(0, 1),
+                    Y = Rng:NextNumber(-0.1, 1),
+                    Speed = Rng:NextNumber(MinSpeed, MaxSpeed),
+                    Sway = Rng:NextNumber(4, 16),
+                    Phase = Rng:NextNumber(0, math.pi * 2),
+                    Spin = Spin and Rng:NextNumber(-120, 120) or 0,
+                    Image = Image({
+                        AnchorPoint = Vector2.new(0.5, 0.5);
+                        ImageColor3 = Colours and Colours[Rng:NextInteger(1, #Colours)] or Color3.new(1, 1, 1);
+                        ImageTransparency = Rng:NextNumber(MinFade, MaxFade);
+                        Rotation = Rng:NextNumber(0, 360);
+                        Size = UDim2.fromOffset(Size, Size);
+                        ZIndex = 61;
+                        Parent = Layer;
+                    }, Asset),
+                })
+            end
         end
 
+        OnFrame(function(Delta, Clock, Area)
+            for _, P in next, Particles do
+                P.Y = P.Y + (P.Speed * Delta) / Area.Y
+
+                if P.Y > 1.05 then
+                    P.Y = -0.05
+                    P.X = Rng:NextNumber(0, 1)
+                end
+
+                P.Image.Position = UDim2.fromOffset(P.X * Area.X + math.sin(Clock * 1.1 + P.Phase) * P.Sway, P.Y * Area.Y)
+
+                if P.Spin ~= 0 then
+                    P.Image.Rotation = (P.Image.Rotation + P.Spin * Delta) % 360
+                end
+            end
+        end)
+
         if Season == "Winter" then
-            -- snow piled on the top edge
-            local Cap = Image({
-                Position = UDim2.new(0, 0, 0, -7);
+            -- far snow (soft dots) and near snow (flakes)
+            Fall(24, "softdot", 3, 6, 10, 22, 0.35, 0.65, false)
+            Fall(12, "winter/flake", 8, 14, 24, 44, 0.15, 0.45, true)
+
+            -- snow on the roof, frost in two corners, a hat on the corner
+            Keep(Image({
+                Position = UDim2.new(0, 0, 0, -9);
                 ScaleType = Enum.ScaleType.Tile;
-                Size = UDim2.new(1, 0, 0, 16);
-                TileSize = UDim2.fromOffset(128, 16);
+                Size = UDim2.new(1, 0, 0, 20);
+                TileSize = UDim2.fromOffset(160, 20);
                 ZIndex = 62;
                 Parent = Window;
-            }, "snowcap")
+            }, "winter/cap"))
 
-            table.insert(Decor.Instances, Cap)
+            Image({
+                ImageTransparency = 0.6;
+                Size = UDim2.fromOffset(90, 90);
+                ZIndex = 61;
+                Parent = Layer;
+            }, "winter/frost")
 
-            -- fairy lights along the bottom edge
+            Image({
+                AnchorPoint = Vector2.new(1, 1);
+                ImageTransparency = 0.65;
+                Position = UDim2.fromScale(1, 1);
+                Rotation = 180;
+                Size = UDim2.fromOffset(80, 80);
+                ZIndex = 61;
+                Parent = Layer;
+            }, "winter/frost")
+
+            Keep(Image({
+                AnchorPoint = Vector2.new(0.5, 0.5);
+                Position = UDim2.fromOffset(6, -4);
+                Rotation = -24;
+                Size = UDim2.fromOffset(34, 34);
+                ZIndex = 63;
+                Parent = Window;
+            }, "winter/hat"))
+
+            -- a drift of snow along the bottom
+            Image({
+                AnchorPoint = Vector2.new(0, 1);
+                ImageTransparency = 0.15;
+                Position = UDim2.fromScale(0, 1);
+                ScaleType = Enum.ScaleType.Tile;
+                Size = UDim2.new(1, 0, 0, 12);
+                TileSize = UDim2.fromOffset(150, 12);
+                ZIndex = 61;
+                Parent = Layer;
+            }, "winter/drift")
+
+            -- fairy lights on a wire along the bottom edge
+            local Strand = Keep(Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Position = UDim2.new(0, 0, 1, -2);
+                Size = UDim2.new(1, 0, 0, 14);
+                ZIndex = 62;
+                Parent = Window;
+            }))
+
+            local Wire = Library:Create("Frame", {
+                BackgroundColor3 = Color3.fromRGB(28, 60, 36);
+                BorderSizePixel = 0;
+                Size = UDim2.new(1, 0, 0, 1);
+                ZIndex = 62;
+                Parent = Strand;
+            })
+
             local LightColours = {
-                Color3.fromRGB(255, 80, 80), Color3.fromRGB(90, 220, 120),
+                Color3.fromRGB(255, 80, 80), Color3.fromRGB(90, 225, 120),
                 Color3.fromRGB(255, 205, 80), Color3.fromRGB(110, 170, 255),
             }
 
-            local Strand = Library:Create("Frame", {
-                BackgroundTransparency = 1;
-                Position = UDim2.new(0, 0, 1, -1);
-                Size = UDim2.new(1, 0, 0, 8);
-                ZIndex = 62;
-                Parent = Window;
-            })
-
-            table.insert(Decor.Instances, Strand)
+            local Lights = {}
 
             local function Lay()
-                for _, Light in next, Decor.Lights do Light.Frame:Destroy() end
-                table.clear(Decor.Lights)
+                for _, Light in next, Lights do
+                    Light.Glow:Destroy()
+                    Light.Bulb:Destroy()
+                end
+                table.clear(Lights)
 
                 local Width = Strand.AbsoluteSize.X
-                local Step = 26
+                local Step = 24
 
-                for Index = 0, math.floor(Width / Step) do
-                    local Bulb = Library:Create("Frame", {
+                for Index = 0, math.floor((Width - 12) / Step) do
+                    local X = Index * Step + 12
+                    local Colour = LightColours[Index % #LightColours + 1]
+
+                    local Glow = Image({
                         AnchorPoint = Vector2.new(0.5, 0.5);
-                        BackgroundColor3 = LightColours[Index % #LightColours + 1];
-                        BorderSizePixel = 0;
-                        Position = UDim2.fromOffset(Index * Step + 10, 2);
-                        Size = UDim2.fromOffset(6, 6);
+                        ImageColor3 = Colour;
+                        Position = UDim2.fromOffset(X, 6);
+                        Size = UDim2.fromOffset(20, 20);
                         ZIndex = 62;
+                        Parent = Strand;
+                    }, "glow")
+
+                    local Bulb = Library:Create("Frame", {
+                        AnchorPoint = Vector2.new(0.5, 0);
+                        BackgroundColor3 = Colour;
+                        BorderSizePixel = 0;
+                        Position = UDim2.fromOffset(X, 2);
+                        Size = UDim2.fromOffset(5, 8);
+                        ZIndex = 63;
                         Parent = Strand;
                     })
 
                     Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = Bulb; })
 
-                    table.insert(Decor.Lights, { Frame = Bulb, Phase = Index * 0.9 })
+                    table.insert(Lights, { Glow = Glow, Bulb = Bulb, Phase = Index * 1.3 })
                 end
             end
 
             Lay()
             Strand:GetPropertyChangedSignal("AbsoluteSize"):Connect(Lay)
+
+            OnFrame(function(_, Clock)
+                for _, Light in next, Lights do
+                    local On = 0.5 + 0.5 * math.sin(Clock * 2 + Light.Phase)
+                    Light.Glow.ImageTransparency = 0.35 + 0.5 * (1 - On)
+                    Light.Bulb.BackgroundTransparency = 0.05 + 0.45 * (1 - On)
+                end
+            end)
+
+            -- icicles under the quick bar, if it's there
+            if Library.QuickBar then
+                Keep(Image({
+                    ImageTransparency = 0.1;
+                    Position = UDim2.new(0, 6, 1, 0);
+                    ScaleType = Enum.ScaleType.Tile;
+                    Size = UDim2.new(1, -12, 0, 12);
+                    TileSize = UDim2.fromOffset(80, 12);
+                    ZIndex = 199;
+                    Parent = Library.QuickBar;
+                }, "winter/icicles"))
+            end
         else
-            -- cobwebs in two corners, a pumpkin on the edge
-            table.insert(Decor.Instances, Image({
-                ImageTransparency = 0.55;
-                Size = UDim2.fromOffset(70, 70);
+            Fall(12, "halloween/leaf", 10, 16, 22, 44, 0.15, 0.4, true, {
+                Color3.fromRGB(235, 125, 35), Color3.fromRGB(195, 70, 30),
+                Color3.fromRGB(240, 175, 55), Color3.fromRGB(150, 60, 40),
+            })
+
+            -- cobwebs in two corners
+            Image({
+                ImageTransparency = 0.45;
+                Size = UDim2.fromOffset(84, 84);
                 ZIndex = 61;
                 Parent = Layer;
-            }, "cobweb"))
+            }, "halloween/web")
 
-            table.insert(Decor.Instances, Image({
+            Image({
                 AnchorPoint = Vector2.new(1, 1);
-                ImageTransparency = 0.6;
+                ImageTransparency = 0.55;
                 Position = UDim2.fromScale(1, 1);
                 Rotation = 180;
-                Size = UDim2.fromOffset(60, 60);
+                Size = UDim2.fromOffset(64, 64);
                 ZIndex = 61;
                 Parent = Layer;
-            }, "cobweb"))
+            }, "halloween/web")
 
-            table.insert(Decor.Instances, Image({
-                AnchorPoint = Vector2.new(0.5, 1);
-                Position = UDim2.new(0, 22, 1, 6);
+            -- fog rolling along the bottom, two layers going opposite ways
+            local Fogs = {}
+
+            for Index, Speed in next, { 14, -9 } do
+                Fogs[Index] = {
+                    Speed = Speed,
+                    Offset = 0,
+                    Image = Image({
+                        AnchorPoint = Vector2.new(0, 1);
+                        ImageColor3 = Index == 1 and Color3.fromRGB(175, 140, 215) or Color3.fromRGB(120, 90, 160);
+                        ImageTransparency = Index == 1 and 0.55 or 0.4;
+                        Position = UDim2.new(0, 0, 1, Index == 1 and 6 or 12);
+                        ScaleType = Enum.ScaleType.Tile;
+                        Size = UDim2.new(1, 256, 0, Index == 1 and 46 or 36);
+                        TileSize = UDim2.fromOffset(256, Index == 1 and 46 or 36);
+                        ZIndex = 61;
+                        Parent = Layer;
+                    }, "halloween/fog"),
+                }
+            end
+
+            OnFrame(function(Delta)
+                for Index, Fog in next, Fogs do
+                    Fog.Offset = (Fog.Offset + Fog.Speed * Delta) % 256
+                    Fog.Image.Position = UDim2.new(0, Fog.Offset - 256, 1, Index == 1 and 6 or 12)
+                end
+            end)
+
+            -- moon on the corner, pumpkin with a flickering glow on the edge
+            Keep(Image({
+                AnchorPoint = Vector2.new(0.5, 0.5);
+                ImageTransparency = 0.05;
+                Position = UDim2.new(1, -8, 0, -6);
                 Size = UDim2.fromOffset(30, 30);
                 ZIndex = 62;
                 Parent = Window;
-            }, "pumpkin"))
+            }, "halloween/moon"))
 
-            -- a few bats crossing now and then, one ghost drifting up
+            local PumpkinGlow = Keep(Image({
+                AnchorPoint = Vector2.new(0.5, 0.5);
+                ImageColor3 = Color3.fromRGB(255, 140, 30);
+                Position = UDim2.new(0, 24, 1, -6);
+                Size = UDim2.fromOffset(64, 64);
+                ZIndex = 61;
+                Parent = Window;
+            }, "glow"))
+
+            Keep(Image({
+                AnchorPoint = Vector2.new(0.5, 1);
+                Position = UDim2.new(0, 24, 1, 8);
+                Size = UDim2.fromOffset(34, 34);
+                ZIndex = 62;
+                Parent = Window;
+            }, "halloween/pumpkin"))
+
+            OnFrame(function(_, Clock)
+                local Flicker = math.noise(Clock * 3, 0.5) * 0.5 + 0.5
+                PumpkinGlow.ImageTransparency = 0.45 + 0.35 * Flicker
+            end)
+
+            -- a spider going up and down on its thread
+            local Thread = Library:Create("Frame", {
+                BackgroundColor3 = Color3.fromRGB(220, 220, 220);
+                BackgroundTransparency = 0.55;
+                BorderSizePixel = 0;
+                Position = UDim2.new(0.8, 0, 0, 0);
+                Size = UDim2.fromOffset(1, 40);
+                ZIndex = 61;
+                Parent = Layer;
+            })
+
+            -- greyish purple: a black spider vanishes on a dark menu
+            local Spider = Image({
+                AnchorPoint = Vector2.new(0.5, 0.15);
+                ImageColor3 = Color3.fromRGB(125, 100, 150);
+                Size = UDim2.fromOffset(22, 22);
+                ZIndex = 61;
+                Parent = Layer;
+            }, "halloween/spider")
+
+            OnFrame(function(_, Clock, Area)
+                local Length = 34 + (math.sin(Clock * 0.6) * 0.5 + 0.5) * 70
+                Thread.Size = UDim2.fromOffset(1, Length)
+                Spider.Position = UDim2.fromOffset(Area.X * 0.8, Length)
+                Spider.Rotation = math.sin(Clock * 1.7) * 8
+            end)
+
+            -- bats flapping across now and then
+            local Flyers = {}
+
             for Index = 1, 3 do
-                local Bat = {
-                    Kind = "Bat",
-                    T = -Index * 4.5,
-                    Duration = Random:NextNumber(5, 8),
-                    Height = Random:NextNumber(0.15, 0.7),
-                    Image = Image({
+                table.insert(Flyers, {
+                    T = -Index * 3.5,
+                    Duration = Rng:NextNumber(4.5, 7),
+                    Height = Rng:NextNumber(0.15, 0.6),
+                    Rise = Rng:NextNumber(-0.25, 0.1),
+                    Up = Image({
                         AnchorPoint = Vector2.new(0.5, 0.5);
                         ImageColor3 = Color3.fromRGB(150, 100, 210);
-                        ImageTransparency = 0.25;
-                        Size = UDim2.fromOffset(26, 20);
+                        ImageTransparency = 0.15;
+                        Size = UDim2.fromOffset(30, 19);
                         Visible = false;
                         ZIndex = 61;
                         Parent = Layer;
-                    }, "bat"),
-                }
-
-                table.insert(Decor.Flyers, Bat)
+                    }, "halloween/bat-up"),
+                    Down = Image({
+                        AnchorPoint = Vector2.new(0.5, 0.5);
+                        ImageColor3 = Color3.fromRGB(150, 100, 210);
+                        ImageTransparency = 0.15;
+                        Size = UDim2.fromOffset(30, 19);
+                        Visible = false;
+                        ZIndex = 61;
+                        Parent = Layer;
+                    }, "halloween/bat-down"),
+                })
             end
 
-            table.insert(Decor.Flyers, {
-                Kind = "Ghost",
-                T = -2,
-                Duration = 11,
-                Height = Random:NextNumber(0.2, 0.8),
+            -- one ghost drifting up through the menu
+            local Ghost = {
+                T = -3,
+                Duration = 12,
+                X = Rng:NextNumber(0.2, 0.8),
                 Image = Image({
                     AnchorPoint = Vector2.new(0.5, 0.5);
-                    ImageTransparency = 0.8;
-                    Size = UDim2.fromOffset(28, 28);
-                    Visible = false;
+                    ImageTransparency = 1;
+                    Size = UDim2.fromOffset(30, 30);
                     ZIndex = 61;
                     Parent = Layer;
-                }, "ghost"),
-            })
+                }, "halloween/ghost"),
+            }
+
+            OnFrame(function(Delta, _, Area)
+                for _, Bat in next, Flyers do
+                    Bat.T = Bat.T + Delta
+                    local P = Bat.T / Bat.Duration
+
+                    if P >= 1 then
+                        Bat.T = -Rng:NextNumber(3, 8)
+                        Bat.Height = Rng:NextNumber(0.15, 0.6)
+                        Bat.Rise = Rng:NextNumber(-0.25, 0.1)
+                        Bat.Up.Visible, Bat.Down.Visible = false, false
+                    elseif P >= 0 then
+                        local Flap = math.floor(Bat.T * 9) % 2 == 0
+                        local Position = UDim2.fromOffset(
+                            -30 + (Area.X + 60) * P,
+                            (Bat.Height + Bat.Rise * P) * Area.Y + math.sin(Bat.T * 5) * 6
+                        )
+
+                        Bat.Up.Position, Bat.Down.Position = Position, Position
+                        Bat.Up.Visible, Bat.Down.Visible = Flap, not Flap
+                    end
+                end
+
+                Ghost.T = Ghost.T + Delta
+                local P = Ghost.T / Ghost.Duration
+
+                if P >= 1 then
+                    Ghost.T = -Rng:NextNumber(4, 10)
+                    Ghost.X = Rng:NextNumber(0.2, 0.8)
+                    Ghost.Image.ImageTransparency = 1
+                elseif P >= 0 then
+                    Ghost.Image.Position = UDim2.fromOffset(
+                        Ghost.X * Area.X + math.sin(Ghost.T * 1.3) * 20,
+                        Area.Y + 30 - (Area.Y + 60) * P
+                    )
+                    -- fades in, then out
+                    Ghost.Image.ImageTransparency = 0.5 + 0.5 * math.abs(P * 2 - 1)
+                end
+            end)
         end
 
         local Clock = 0
@@ -11931,49 +12104,16 @@ do
 
             Clock = Clock + Delta
             local Area = Layer.AbsoluteSize
-            if Area.X <= 0 then return end
+            if Area.X <= 0 or Area.Y <= 0 then return end
 
-            for _, P in next, Decor.Particles do
-                P.Y = P.Y + (P.Speed * Delta) / Area.Y
+            for _, Update in next, Decor.Updates do
+                local Ok, Error = pcall(Update, Delta, Clock, Area)
 
-                if P.Y > 1.05 then
-                    P.Y = -0.05
-                    P.X = Random:NextNumber(0, 1)
-                end
-
-                local X = P.X * Area.X + math.sin(Clock * 1.2 + P.Phase) * P.Sway
-                P.Image.Position = UDim2.fromOffset(X, P.Y * Area.Y)
-                P.Image.Rotation = (P.Image.Rotation + P.Spin * Delta) % 360
-            end
-
-            for _, Light in next, Decor.Lights do
-                Light.Frame.BackgroundTransparency = 0.15 + 0.55 * (0.5 + 0.5 * math.sin(Clock * 2.2 + Light.Phase))
-            end
-
-            for _, F in next, Decor.Flyers do
-                F.T = F.T + Delta
-                local P = F.T / F.Duration
-
-                if P >= 1 then
-                    F.T = -Random:NextNumber(3, 9)
-                    F.Height = Random:NextNumber(0.15, 0.75)
-                    F.Image.Visible = false
-                elseif P >= 0 then
-                    F.Image.Visible = true
-
-                    if F.Kind == "Bat" then
-                        F.Image.Position = UDim2.fromOffset(
-                            -30 + (Area.X + 60) * P,
-                            F.Height * Area.Y + math.sin(F.T * 6) * 8
-                        )
-                        F.Image.Size = UDim2.fromOffset(26, 14 + math.abs(math.sin(F.T * 14)) * 8)
-                    else
-                        F.Image.Position = UDim2.fromOffset(
-                            F.Height * Area.X + math.sin(F.T * 1.5) * 18,
-                            Area.Y + 30 - (Area.Y + 60) * P
-                        )
-                        F.Image.ImageTransparency = 0.55 + 0.4 * math.abs(P * 2 - 1)
-                    end
+                -- one broken effect must not spam errors every frame
+                if not Ok then
+                    warn("[EasyLibrary] season effect stopped: " .. tostring(Error))
+                    Clear()
+                    return
                 end
             end
         end)
@@ -12060,7 +12200,6 @@ do
     end
 
     function Library:Notify(...)
-        Library:PlaySound("Notify")
         local Data = {}
         local Info = select(1, ...)
 
@@ -14009,7 +14148,6 @@ end
                 end
 
                 Region.MouseButton1Click:Connect(function()
-                    if SubTabs.ActiveTab ~= Name then Library:PlaySound("Tab") end
                     SubTab:Show()
                 end)
 
@@ -14757,7 +14895,6 @@ end
 
         TabButton.InputBegan:Connect(function(Input)
             if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
-                if Library.ActiveTab ~= Name then Library:PlaySound("Tab") end
                 Tab:ShowTab()
             end
         end)
@@ -14812,7 +14949,6 @@ end
 
             -- image cursor (assets/cursors), follows Library.CursorStyle
             Library:StartCursor()
-            Library:PlaySound("Open")
         end
 
         for _, Option in Options do
