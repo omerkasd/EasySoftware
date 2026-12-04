@@ -122,12 +122,15 @@ local SaveManager = {} do
         },
         SkinChanger = {
             Save = function(idx, object)
-                return { type = 'SkinChanger', idx = idx, skins = object.Value }
+                return { type = 'SkinChanger', idx = idx, skins = object.Value, favorites = object.Favorites }
             end,
             Load = function(idx, data)
                 local object = SaveManager.Library.Options[idx]
                 if object and typeof(data.skins) == 'table' then
                     object:SetValue(data.skins)
+                end
+                if object and typeof(data.favorites) == 'table' then
+                    object:SetFavorites(data.favorites)
                 end
             end,
         },
