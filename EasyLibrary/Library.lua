@@ -253,6 +253,8 @@ local Library = {
     CornerRadius = 5;
     Corners = {};
     AnimationSpeed = 0.12;
+    TooltipDelay = 0.5;   -- seconds the mouse rests on an element before its tooltip shows
+    ShowTooltips = true;
     BlurEnabled = true;
     BlurSize = 12;
     Folder = "EasyLibrary";
@@ -626,6 +628,8 @@ function Library:RegisterStroke(Instance, ColorIdx, Thickness)
 end
 
 -- Tween a property change. Library.AnimationSpeed = 0 makes everything instant again.
+local TweenInfos = {} -- one TweenInfo per duration instead of one per call
+
 function Library:Animate(Instance, Properties, Multiplier)
     local Time = Library.AnimationSpeed * (tonumber(Multiplier) or 1)
 
@@ -638,11 +642,13 @@ function Library:Animate(Instance, Properties, Multiplier)
     end
 
     local Ok = pcall(function()
-        TweenService:Create(
-            Instance,
-            TweenInfo.new(Time, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-            Properties
-        ):Play()
+        local Info = TweenInfos[Time]
+        if not Info then
+            Info = TweenInfo.new(Time, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            TweenInfos[Time] = Info
+        end
+
+        TweenService:Create(Instance, Info, Properties):Play()
     end)
 
     if not Ok then
@@ -1237,63 +1243,157 @@ function Library:MakeResizable(Instance, MinSize)
     end)
 end
 
+--// Tooltips: one shared frame for the whole menu, shown after a short rest \\--
+-- Library.TooltipDelay: seconds the mouse has to rest on an element; 0 shows it at once.
+local SharedTip = nil
+local TipOwner = nil
+local TipToken = 0
+local TipFollow = nil
+local TipW, TipH = 0, 0
+local TIP_MAX_WIDTH = 260
+
+local function BuildSharedTip()
+    if SharedTip and SharedTip.Frame.Parent then return SharedTip end
+
+    local Frame = Library:Create("Frame", {
+        BackgroundColor3 = Library.MainColor;
+        BorderSizePixel = 0;
+        Visible = false;
+        ZIndex = 200;
+        Parent = Library.ScreenGui;
+    })
+
+    Library:AddToRegistry(Frame, { BackgroundColor3 = "MainColor"; })
+    local Stroke = Library:RegisterStroke(Frame, "OutlineColor")
+    Library:RegisterCorner(Frame, 0.6)
+
+    -- thin accent line down the left, same as the rest of the menu
+    local Accent = Library:Create("Frame", {
+        BackgroundColor3 = Library.AccentColor;
+        BorderSizePixel = 0;
+        Position = UDim2.fromOffset(5, 5);
+        Size = UDim2.new(0, 2, 1, -10);
+        ZIndex = 201;
+        Parent = Frame;
+    })
+
+    Library:AddToRegistry(Accent, { BackgroundColor3 = "AccentColor"; })
+    Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = Accent; })
+
+    local Label = Library:CreateLabel({
+        Position = UDim2.fromOffset(12, 5);
+        RichText = true;
+        TextSize = 13;
+        TextWrapped = true;
+        TextXAlignment = Enum.TextXAlignment.Left;
+        TextYAlignment = Enum.TextYAlignment.Top;
+        ZIndex = 201;
+        Parent = Frame;
+    })
+
+    SharedTip = { Frame = Frame, Label = Label, Stroke = Stroke, Accent = Accent }
+    return SharedTip
+end
+
+local function PlaceTip()
+    if not SharedTip then return end
+
+    local Screen = Library.ScreenGui.AbsoluteSize
+    local X, Y = Mouse.X + 14, Mouse.Y + 16
+
+    -- flip to the other side of the cursor near the screen edge
+    if X + TipW > Screen.X - 4 then X = Mouse.X - TipW - 8 end
+    if Y + TipH > Screen.Y - 4 then Y = Mouse.Y - TipH - 8 end
+
+    SharedTip.Frame.Position = UDim2.fromOffset(math.max(X, 4), math.max(Y, 4))
+end
+
+local function HideTip(Owner)
+    if Owner ~= nil and TipOwner ~= Owner then return end
+
+    TipOwner = nil
+    TipToken = TipToken + 1
+
+    if TipFollow then
+        TipFollow:Disconnect()
+        TipFollow = nil
+    end
+
+    if SharedTip then
+        SharedTip.Frame.Visible = false
+    end
+end
+
+local function ShowTip(Owner, Text)
+    HideTip()
+
+    TipOwner = Owner
+    local Token = TipToken
+
+    local function Reveal()
+        if Token ~= TipToken or TipOwner ~= Owner then return end
+        if not Library.ShowTooltips or Library.Unloaded then return end
+
+        local Tip = BuildSharedTip()
+        local W, H = Library:GetTextBounds(Text, Library.Font, 13 * DPIScale, Vector2.new(TIP_MAX_WIDTH, 10000))
+        W, H = math.ceil(W) + 2, math.ceil(H)
+
+        Tip.Label.Text = Text
+        Tip.Label.Size = UDim2.fromOffset(W, H)
+        TipW, TipH = W + 20, H + 10
+        Tip.Frame.Size = UDim2.fromOffset(TipW, TipH)
+
+        -- fade in
+        Tip.Frame.BackgroundTransparency = 1
+        Tip.Label.TextTransparency = 1
+        Tip.Stroke.Transparency = 1
+        Tip.Accent.BackgroundTransparency = 1
+
+        PlaceTip()
+        Tip.Frame.Visible = true
+
+        Library:Animate(Tip.Frame, { BackgroundTransparency = 0 })
+        Library:Animate(Tip.Label, { TextTransparency = 0 })
+        Library:Animate(Tip.Stroke, { Transparency = 0 })
+        Library:Animate(Tip.Accent, { BackgroundTransparency = 0 })
+
+        -- only follows the mouse while it is actually showing
+        TipFollow = RunService.RenderStepped:Connect(PlaceTip)
+    end
+
+    local Delay = math.max(tonumber(Library.TooltipDelay) or 0, 0)
+
+    if Delay <= 0 then
+        Reveal()
+    else
+        task.delay(Delay, Reveal)
+    end
+end
+
+function Library:SetTooltipDelay(Seconds)
+    Library.TooltipDelay = math.max(tonumber(Seconds) or 0, 0)
+end
+
+function Library:SetTooltipsEnabled(Enabled)
+    Library.ShowTooltips = Enabled ~= false
+
+    if not Library.ShowTooltips then
+        HideTip()
+    end
+end
+
 function Library:AddToolTip(InfoStr, DisabledInfoStr, HoverInstance)
     InfoStr = typeof(InfoStr) == "string" and InfoStr or nil
     DisabledInfoStr = typeof(DisabledInfoStr) == "string" and DisabledInfoStr or nil
 
-    local Tooltip = Library:Create("Frame", {
-        BackgroundColor3 = Library.MainColor;
-        BorderColor3 = Library.OutlineColor;
-
-        ZIndex = 100;
-        Parent = Library.ScreenGui;
-
-        Visible = false;
-    })
-
-    local Label = Library:CreateLabel({
-        Position = UDim2.fromOffset(3, 1);
-        
-        TextSize = 14;
-        Text = InfoStr;
-        TextColor3 = Library.FontColor;
-        TextXAlignment = Enum.TextXAlignment.Left;
-        ZIndex = Tooltip.ZIndex + 1;
-
-        Parent = Tooltip;
-    })
-
-    Library:AddToRegistry(Tooltip, {
-        BackgroundColor3 = "MainColor";
-        BorderColor3 = "OutlineColor";
-    })
-
-    Library:RegisterStroke(Tooltip, "OutlineColor")
-    Library:RegisterCorner(Tooltip, 0.6)
-
-    Library:AddToRegistry(Label, {
-        TextColor3 = "FontColor",
-    })
-
     local TooltipTable = {
-        Tooltip = Tooltip;
+        Tooltip = BuildSharedTip().Frame; -- shared by every element
         Disabled = false;
 
         Signals = {};
     }
-    local IsHovering = false
 
-    local function UpdateText(Text)
-        if Text == nil then return end
-
-        local X, Y = Library:GetTextBounds(Text, Library.Font, 14 * DPIScale)
-
-        Label.Text = Text
-        Tooltip.Size = UDim2.fromOffset(X + 5, Y + 4)
-        Label.Size = UDim2.fromOffset(X, Y)
-    end
-
-    local function GiveSignal(Connection: RBXScriptConnection | RBXScriptSignal)
+    local function GiveSignal(Connection)
         local ConnectionType = typeof(Connection)
         if Connection and (ConnectionType == "RBXScriptConnection" or ConnectionType == "RBXScriptSignal") then
             table.insert(TooltipTable.Signals, Connection)
@@ -1302,62 +1402,48 @@ function Library:AddToolTip(InfoStr, DisabledInfoStr, HoverInstance)
         return Connection
     end
 
-    UpdateText(InfoStr)
+    local function CurrentText()
+        if TooltipTable.Disabled then return DisabledInfoStr end
+        return InfoStr
+    end
 
     GiveSignal(HoverInstance.MouseEnter:Connect(function()
-        if Library:MouseIsOverOpenedFrame() then
-            Tooltip.Visible = false
-            return
-        end
+        if Library:MouseIsOverOpenedFrame() then return end
 
-        if not TooltipTable.Disabled then
-            if InfoStr == nil or InfoStr == "" then
-                Tooltip.Visible = false
-                return
-            end
+        local Text = CurrentText()
+        if Text == nil or Text == "" then return end
 
-            if Label.Text ~= InfoStr then
-                UpdateText(InfoStr)
-            end
-        else
-            if DisabledInfoStr == nil or DisabledInfoStr == "" then
-                Tooltip.Visible = false
-                return
-            end
-
-            if Label.Text ~= DisabledInfoStr then 
-                UpdateText(DisabledInfoStr)
-            end
-        end
-
-        IsHovering = true
-
-        Tooltip.Position = UDim2.fromOffset(Mouse.X + 15, Mouse.Y + 12)
-        Tooltip.Visible = true
-
-        while IsHovering do
-            if TooltipTable.Disabled == true and DisabledInfoStr == nil then break end
-
-            RunService.Heartbeat:Wait()
-            Tooltip.Position = UDim2.fromOffset(Mouse.X + 15, Mouse.Y + 12)
-        end
-
-        IsHovering = false
-        Tooltip.Visible = false
+        ShowTip(TooltipTable, Text)
     end))
 
     GiveSignal(HoverInstance.MouseLeave:Connect(function()
-        IsHovering = false
-        Tooltip.Visible = false
+        HideTip(TooltipTable)
     end))
-    
+
+    -- clicking means the user knows what it does; get out of the way
+    GiveSignal(HoverInstance.InputBegan:Connect(function(Input)
+        if Input.UserInputType == Enum.UserInputType.MouseButton1
+            or Input.UserInputType == Enum.UserInputType.MouseButton2 then
+            HideTip(TooltipTable)
+        end
+    end))
+
     if LibraryMainOuterFrame then
         GiveSignal(LibraryMainOuterFrame:GetPropertyChangedSignal("Visible"):Connect(function()
             if LibraryMainOuterFrame.Visible == false then
-                IsHovering = false
-                Tooltip.Visible = false
+                HideTip()
             end
         end))
+    end
+
+    -- change the text later; nil leaves that one as it is
+    function TooltipTable:SetText(Text, DisabledText)
+        if typeof(Text) == "string" then InfoStr = Text end
+        if typeof(DisabledText) == "string" then DisabledInfoStr = DisabledText end
+
+        if TipOwner == TooltipTable then
+            ShowTip(TooltipTable, CurrentText() or "")
+        end
     end
 
     function TooltipTable:Destroy()
@@ -1368,7 +1454,7 @@ function Library:AddToolTip(InfoStr, DisabledInfoStr, HoverInstance)
             end
         end
 
-        Tooltip:Destroy()
+        HideTip(TooltipTable)
     end
 
     table.insert(Tooltips, TooltipTable)
@@ -3286,6 +3372,7 @@ do
         if typeof(Info.Tooltip) == "string" or typeof(Info.DisabledTooltip) == "string" then
             Tooltip = Library:AddToolTip(Info.Tooltip, Info.DisabledTooltip, DropdownOuter)
             Tooltip.Disabled = Dropdown.Disabled
+            Dropdown.TooltipTable = Tooltip -- :SetText() to change it later
         end
 
         local MAX_DROPDOWN_ITEMS = if typeof(Info.MaxVisibleDropdownItems) == "number" then math.clamp(Info.MaxVisibleDropdownItems, 4, 16) else 8
@@ -4317,6 +4404,7 @@ do
         if typeof(Info.Tooltip) == "string" or typeof(Info.DisabledTooltip) == "string" then
             TooltipTable = Library:AddToolTip(Info.Tooltip, Info.DisabledTooltip, TextBoxOuter)
             TooltipTable.Disabled = Textbox.Disabled
+            Textbox.TooltipTable = TooltipTable -- :SetText() to change it later
         end
 
         Library:Create("UIGradient", {
@@ -4614,6 +4702,7 @@ do
         if typeof(Info.Tooltip) == "string" or typeof(Info.DisabledTooltip) == "string" then
             Tooltip = Library:AddToolTip(Info.Tooltip, Info.DisabledTooltip, ToggleRegion)
             Tooltip.Disabled = Toggle.Disabled
+            Toggle.TooltipTable = Tooltip -- :SetText() to change it later
         end
 
         local function SetToggleStroke(ColorIdx)
@@ -4888,6 +4977,7 @@ do
         if typeof(Info.Tooltip) == "string" or typeof(Info.DisabledTooltip) == "string" then
             Tooltip = Library:AddToolTip(Info.Tooltip, Info.DisabledTooltip, SliderOuter)
             Tooltip.Disabled = Slider.Disabled
+            Slider.TooltipTable = Tooltip -- :SetText() to change it later
         end
 
         function Slider:UpdateColors()
@@ -4907,7 +4997,7 @@ do
             Library.RegistryMap[Fill].Properties.BorderColor3 = Slider.Disabled and "DisabledOutlineColor" or "AccentColorDark"
         end
         
-        function Slider:Display()
+        function Slider:Display(Instant)
             local CustomDisplayText = nil
             if Info.FormatDisplayValue then
                 CustomDisplayText = Info.FormatDisplayValue(Slider, Slider.Value)
@@ -4931,7 +5021,7 @@ do
             end
 
             local X = Library:MapValue(Slider.Value, Slider.Min, Slider.Max, 0, 1)
-            Library:Animate(Fill, { Size = UDim2.new(X, 0, 1, 0) }, 0.5)
+            Library:Animate(Fill, { Size = UDim2.new(X, 0, 1, 0) }, Instant and 0 or 0.5)
 
             -- I have no idea what this is
             HideBorderRight.Visible = not (X == 1 or X == 0)
@@ -5082,9 +5172,8 @@ do
                     local OldValue = Slider.Value
                     Slider.Value = nValue
 
-                    Slider:Display()
-
                     if nValue ~= OldValue then
+                        Slider:Display(true) -- follows the mouse; no tween, and only when it moved
                         Library:SafeCallback(Slider.Callback, Slider.Value)
                         Library:SafeCallback(Slider.Changed, Slider.Value)
                     end
@@ -5307,6 +5396,7 @@ do
         if typeof(Info.Tooltip) == "string" or typeof(Info.DisabledTooltip) == "string" then
             Tooltip = Library:AddToolTip(Info.Tooltip, Info.DisabledTooltip, DropdownOuter)
             Tooltip.Disabled = Dropdown.Disabled
+            Dropdown.TooltipTable = Tooltip -- :SetText() to change it later
         end
 
         local MAX_DROPDOWN_ITEMS = if typeof(Info.MaxVisibleDropdownItems) == "number" then math.clamp(Info.MaxVisibleDropdownItems, 4, 16) else 8
@@ -6114,6 +6204,9 @@ do
             TextSize = 12,
             Enabled = true,
             Rotation = 0,
+            Skeleton = false,
+            HeadDot = false,
+            BoxFill = 0,
             Chams = { Enabled = false, Color = Color3.fromRGB(255, 70, 70), Transparency = 0.15 },
             Visible = true,
             Callback = function() end,
@@ -6224,6 +6317,17 @@ do
 
         local BoxStroke = Library:RegisterStroke(RigBox, "AccentColor")
         Library.RegistryMap[BoxStroke].Properties.Color = BoxColour
+
+        -- filled box: the box colour, see-through, behind the model
+        local FillAlpha = 0
+        RigBox.BackgroundColor3 = BoxColour()
+        Library:AddToRegistry(RigBox, { BackgroundColor3 = BoxColour; })
+
+        -- 0 turns it off, 1 is solid; 0.15 to 0.3 looks right
+        function Panel:SetBoxFill(Alpha)
+            FillAlpha = math.clamp(tonumber(Alpha) or 0, 0, 1)
+            Library:Animate(RigBox, { BackgroundTransparency = 1 - FillAlpha })
+        end
 
         -- the black edge under the coloured line that every ESP box has
         local BoxShadow = Library:Create("Frame", {
@@ -6362,6 +6466,189 @@ do
         Viewport.Ambient = Color3.fromRGB(185, 185, 185)
         Viewport.LightColor = Color3.fromRGB(255, 255, 255)
         Viewport.LightDirection = Vector3.new(-0.3, -1, -0.5)
+
+        --// Skeleton and head dot, drawn from the model's real joints \\--
+        local SkeletonOn, HeadDotOn = false, false
+        local Segments = {}   -- { From = Vector3, To = Vector3 } in world space
+        local HeadPart = nil
+        local Lines = {}
+
+        local function SkeletonColour()
+            return CustomColours.Skeleton or Color3.new(1, 1, 1)
+        end
+
+        local SkeletonLayer = Library:Create("Frame", {
+            BackgroundTransparency = 1,
+            Size = UDim2.fromScale(1, 1),
+            ZIndex = 9,
+            Parent = RigBox,
+        })
+
+        local HeadDot = Library:Create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundTransparency = 1,
+            Visible = false,
+            ZIndex = 10,
+            Parent = SkeletonLayer,
+        })
+
+        Library:Create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = HeadDot })
+
+        local HeadDotStroke = Library:Create("UIStroke", {
+            Color = SkeletonColour(),
+            Thickness = 1.5,
+            Parent = HeadDot,
+        })
+
+        Library:AddToRegistry(HeadDotStroke, { Color = SkeletonColour; })
+
+        local function GetLine(Index)
+            local Line = Lines[Index]
+            if Line then return Line end
+
+            Line = Library:Create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                BackgroundColor3 = SkeletonColour(),
+                BorderSizePixel = 0,
+                ZIndex = 10,
+                Parent = SkeletonLayer,
+            })
+
+            Library:Create("UIStroke", {
+                Color = Color3.new(0, 0, 0),
+                Transparency = 0.4,
+                Parent = Line,
+            })
+
+            Library:AddToRegistry(Line, { BackgroundColor3 = SkeletonColour; })
+
+            Lines[Index] = Line
+            return Line
+        end
+
+        -- world point to a pixel inside the box (the viewport fills the box)
+        local function Project(World)
+            local Local = Camera.CFrame:PointToObjectSpace(World)
+            if Local.Z > -0.05 then return nil end
+
+            local Size = RigBox.AbsoluteSize
+            local Half = math.tan(math.rad(Camera.FieldOfView) / 2)
+            local X = Local.X / (-Local.Z * Half * (Size.X / Size.Y))
+            local Y = Local.Y / (-Local.Z * Half)
+
+            return Vector2.new((X + 1) / 2 * Size.X, (1 - Y) / 2 * Size.Y)
+        end
+
+        -- turns the model's Motor6Ds into a stick figure; the clone is
+        -- anchored and never moves, so this runs once per model
+        local function CollectBones(Model)
+            table.clear(Segments)
+            HeadPart = nil
+            if not Model then return end
+
+            HeadPart = Model:FindFirstChild("Head")
+
+            local Joints = {}   -- Part1 -> { Part0, World }
+            local HasChild = {}
+
+            for _, Motor in next, Model:GetDescendants() do
+                if Motor:IsA("Motor6D") and Motor.Part0 and Motor.Part1
+                    and Motor.Part0.Name ~= "HumanoidRootPart" and Motor.Part1.Name ~= "HumanoidRootPart"
+                    -- body parts only: a gun held by a Motor6D is not a bone
+                    and Motor.Part0.Parent == Model and Motor.Part1.Parent == Model then
+                    Joints[Motor.Part1] = { Part0 = Motor.Part0, World = (Motor.Part1.CFrame * Motor.C1).Position }
+                    HasChild[Motor.Part0] = true
+                end
+            end
+
+            -- the built-in dummy has no joints; give it R6 ones
+            if next(Joints) == nil then
+                local Torso = Model:FindFirstChild("Torso")
+                if not Torso then return end
+
+                local Offsets = {
+                    Head = Vector3.new(0, 1, 0),
+                    LeftArm = Vector3.new(-1, 0.5, 0), RightArm = Vector3.new(1, 0.5, 0),
+                    LeftLeg = Vector3.new(-0.5, -1, 0), RightLeg = Vector3.new(0.5, -1, 0),
+                }
+
+                for Name, Offset in next, Offsets do
+                    local Part = Model:FindFirstChild(Name)
+                    if Part then
+                        Joints[Part] = { Part0 = Torso, World = Torso.CFrame:PointToWorldSpace(Offset) }
+                        HasChild[Torso] = true
+                    end
+                end
+            end
+
+            local function Anchor(Part)
+                local Joint = Joints[Part]
+                return Joint and Joint.World or Part.Position
+            end
+
+            for Part1, Joint in next, Joints do
+                table.insert(Segments, { From = Anchor(Joint.Part0), To = Joint.World })
+
+                -- limbs that end the chain run on to their far end; the head
+                -- gets the dot instead
+                if not HasChild[Part1] and Part1 ~= HeadPart then
+                    local Down = Part1.CFrame:PointToWorldSpace(Vector3.new(0, -Part1.Size.Y / 2, 0))
+                    table.insert(Segments, { From = Joint.World, To = Down })
+                end
+            end
+        end
+
+        local function UpdateSkeleton()
+            local Used = 0
+
+            if SkeletonOn and RigBox.AbsoluteSize.Y > 0 then
+                for _, Segment in next, Segments do
+                    local A, B = Project(Segment.From), Project(Segment.To)
+
+                    if A and B then
+                        local Delta = B - A
+                        local Mid = (A + B) / 2
+
+                        Used = Used + 1
+                        local Line = GetLine(Used)
+                        Line.Position = UDim2.fromOffset(Mid.X, Mid.Y)
+                        Line.Size = UDim2.fromOffset(math.max(Delta.Magnitude, 1), 1)
+                        Line.Rotation = math.deg(math.atan2(Delta.Y, Delta.X))
+                        Line.Visible = true
+                    end
+                end
+            end
+
+            for Index = Used + 1, #Lines do
+                Lines[Index].Visible = false
+            end
+
+            local Shown = false
+
+            if HeadDotOn and HeadPart and RigBox.AbsoluteSize.Y > 0 then
+                local Centre = Project(HeadPart.Position)
+                local Edge = Project(HeadPart.Position + Camera.CFrame.RightVector * (HeadPart.Size.X / 2))
+
+                if Centre and Edge then
+                    local Diameter = math.max((Edge - Centre).Magnitude * 2, 4)
+                    HeadDot.Position = UDim2.fromOffset(Centre.X, Centre.Y)
+                    HeadDot.Size = UDim2.fromOffset(Diameter, Diameter)
+                    Shown = true
+                end
+            end
+
+            HeadDot.Visible = Shown
+        end
+
+        function Panel:SetSkeleton(Enabled)
+            SkeletonOn = Enabled and true or false
+            UpdateSkeleton()
+        end
+
+        function Panel:SetHeadDot(Enabled)
+            HeadDotOn = Enabled and true or false
+            UpdateSkeleton()
+        end
 
         --// Side highlights, shown while something is dragged over that side \\--
         local Bands = {}
@@ -6617,12 +6904,14 @@ do
             local Facing = (BoxCFrame * CFrame.Angles(0, Yaw, 0)).LookVector
 
             Camera.CFrame = CFrame.lookAt(Centre + Facing * Distance, Centre)
+            UpdateSkeleton()
         end
 
         local function Show(Model)
             if CurrentModel then
                 CurrentModel:Destroy()
                 CurrentModel = nil
+                CollectBones(nil)
             end
 
             if typeof(Model) ~= "Instance" then return false end
@@ -6661,6 +6950,7 @@ do
 
             Clone.Parent = WorldModel
             CurrentModel = Clone
+            CollectBones(Clone)
 
             Stash = {}
             if Chams.Enabled then ApplyChams() end
@@ -6966,6 +7256,7 @@ do
             if Drag.Pressed then return end
 
             Drag.Name, Drag.Pressed, Drag.Moving, Drag.FromTray = Name, true, false, FromTray
+            Drag.Target = nil
             Drag.X, Drag.Y = Mouse.X, Mouse.Y
         end
 
@@ -6975,7 +7266,22 @@ do
             Highlight(nil)
         end
 
+        local Turn = { Pressed = false, X = 0, LastClick = 0 }
+
+        -- one move and one release handler for both dragging pieces and turning
         Library:GiveSignal(InputService.InputChanged:Connect(function(Input)
+            if Turn.Pressed and Input.UserInputType == Enum.UserInputType.MouseMovement then
+                local Delta = Mouse.X - Turn.X
+                Turn.X = Mouse.X
+
+                if Delta ~= 0 then
+                    Yaw = (Yaw - math.rad(Delta * 0.9)) % (math.pi * 2)
+                    Layout()
+                end
+
+                return
+            end
+
             if not Drag.Pressed then return end
             if Input.UserInputType ~= Enum.UserInputType.MouseMovement
                 and Input.UserInputType ~= Enum.UserInputType.Touch then return end
@@ -7006,13 +7312,21 @@ do
                 0, Mouse.Y - DragLayer.AbsolutePosition.Y
             )
 
-            local Target = SideUnderMouse()
-            Highlight(Target)
-            GhostLabel.Text = Drag.Name .. "  ·  " .. (Target and string.lower(Target) or "hide")
-            Library:Animate(Ghost, { BackgroundTransparency = Target and 0 or 0.35 })
+            -- only touch the ghost when the target side changes, not every frame
+            local Target = SideUnderMouse() or false
+            if Target ~= Drag.Target then
+                Drag.Target = Target
+                Highlight(Target or nil)
+                GhostLabel.Text = Drag.Name .. "  ·  " .. (Target and string.lower(Target) or "hide")
+                Library:Animate(Ghost, { BackgroundTransparency = Target and 0 or 0.35 })
+            end
         end))
 
         Library:GiveSignal(InputService.InputEnded:Connect(function(Input)
+            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                Turn.Pressed = false
+            end
+
             if not Drag.Pressed then return end
             if Input.UserInputType ~= Enum.UserInputType.MouseButton1
                 and Input.UserInputType ~= Enum.UserInputType.Touch then return end
@@ -7034,8 +7348,6 @@ do
         end))
 
         --// Turning the model: drag empty space, double-click to face front \\--
-        local Turn = { Pressed = false, X = 0, LastClick = 0 }
-
         Preview.InputBegan:Connect(function(Input)
             if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
 
@@ -7055,24 +7367,6 @@ do
                 Turn.X = Mouse.X
             end)
         end)
-
-        Library:GiveSignal(InputService.InputChanged:Connect(function(Input)
-            if not Turn.Pressed or Input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
-
-            local Delta = Mouse.X - Turn.X
-            Turn.X = Mouse.X
-
-            if Delta ~= 0 then
-                Yaw = (Yaw - math.rad(Delta * 0.9)) % (math.pi * 2)
-                Layout()
-            end
-        end))
-
-        Library:GiveSignal(InputService.InputEnded:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-                Turn.Pressed = false
-            end
-        end))
 
         -- Degrees; 0 faces the camera.
         function Panel:SetRotation(Degrees)
@@ -7288,7 +7582,7 @@ do
             end
         end
 
-        -- Key is "Box", "Tracer", "Chams", or the name of a piece.
+        -- Key is "Box", "Tracer", "Skeleton", "Chams", or the name of a piece.
         function Panel:SetColor(Key, Colour)
             if typeof(Colour) ~= "Color3" then return end
 
@@ -7301,6 +7595,7 @@ do
 
             if Key == "Box" then
                 BoxStroke.Color = Colour
+                RigBox.BackgroundColor3 = Colour
 
                 for _, Piece in next, Corners do
                     Piece.BackgroundColor3 = Colour
@@ -7311,6 +7606,12 @@ do
                 end
             elseif Key == "Tracer" then
                 Tracer.BackgroundColor3 = Colour
+            elseif Key == "Skeleton" then
+                HeadDotStroke.Color = Colour
+
+                for _, Line in next, Lines do
+                    Line.BackgroundColor3 = Colour
+                end
             else
                 local Item = Items[Key]
                 if not Item then return end
@@ -7367,6 +7668,9 @@ do
 
         Panel:SetTracer(Info.Tracer, Info.TracerOrigin)
         Panel:SetEnabled(Info.Enabled)
+        Panel:SetBoxFill(Info.BoxFill)
+        Panel:SetSkeleton(Info.Skeleton)
+        Panel:SetHeadDot(Info.HeadDot)
         Yaw = math.rad(tonumber(Info.Rotation) or 0)
         Panel:SetChams(Info.Chams.Enabled, Info.Chams.Color, Info.Chams.Transparency)
 
