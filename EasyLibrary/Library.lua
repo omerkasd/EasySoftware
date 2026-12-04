@@ -11780,10 +11780,10 @@ do
 
         if Season == "Winter" then
             -- far snow (soft dots) and near snow (flakes)
-            Fall(24, "softdot", 3, 6, 10, 22, 0.35, 0.65, false)
-            Fall(12, "winter/flake", 8, 14, 24, 44, 0.15, 0.45, true)
+            Fall(16, "softdot", 3, 6, 10, 22, 0.35, 0.65, false)
+            Fall(9, "winter/flake", 8, 14, 24, 44, 0.15, 0.45, true)
 
-            -- snow on the roof, frost in two corners, a hat on the corner
+            -- snow on the roof, frost in two corners
             Keep(Image({
                 Position = UDim2.new(0, 0, 0, -8);
                 ScaleType = Enum.ScaleType.Tile;
@@ -11810,14 +11810,6 @@ do
                 Parent = Layer;
             }, "winter/frost")
 
-            Keep(Image({
-                AnchorPoint = Vector2.new(0.5, 0.5);
-                Position = UDim2.fromOffset(10, -9);
-                Rotation = -18;
-                Size = UDim2.fromOffset(40, 40);
-                ZIndex = 64;
-                Parent = Window;
-            }, "winter/hat"))
 
             -- a drift of snow along the bottom
             Image({
@@ -11830,80 +11822,6 @@ do
                 ZIndex = 61;
                 Parent = Layer;
             }, "winter/drift")
-
-            -- fairy lights on a wire along the bottom edge
-            local Strand = Keep(Library:Create("Frame", {
-                BackgroundTransparency = 1;
-                Position = UDim2.new(0, 0, 1, -2);
-                Size = UDim2.new(1, 0, 0, 14);
-                ZIndex = 62;
-                Parent = Window;
-            }))
-
-            local Wire = Library:Create("Frame", {
-                BackgroundColor3 = Color3.fromRGB(28, 60, 36);
-                BorderSizePixel = 0;
-                Size = UDim2.new(1, 0, 0, 1);
-                ZIndex = 62;
-                Parent = Strand;
-            })
-
-            local LightColours = {
-                Color3.fromRGB(255, 80, 80), Color3.fromRGB(90, 225, 120),
-                Color3.fromRGB(255, 205, 80), Color3.fromRGB(110, 170, 255),
-            }
-
-            local Lights = {}
-
-            local function Lay()
-                for _, Light in next, Lights do
-                    Light.Glow:Destroy()
-                    Light.Bulb:Destroy()
-                end
-                table.clear(Lights)
-
-                local Width = Strand.AbsoluteSize.X
-                local Step = 24
-
-                for Index = 0, math.floor((Width - 12) / Step) do
-                    local X = Index * Step + 12
-                    local Colour = LightColours[Index % #LightColours + 1]
-
-                    local Glow = Image({
-                        AnchorPoint = Vector2.new(0.5, 0.5);
-                        ImageColor3 = Colour;
-                        Position = UDim2.fromOffset(X, 6);
-                        Size = UDim2.fromOffset(20, 20);
-                        ZIndex = 62;
-                        Parent = Strand;
-                    }, "glow")
-
-                    local Bulb = Library:Create("Frame", {
-                        AnchorPoint = Vector2.new(0.5, 0);
-                        BackgroundColor3 = Colour;
-                        BorderSizePixel = 0;
-                        Position = UDim2.fromOffset(X, 2);
-                        Size = UDim2.fromOffset(5, 8);
-                        ZIndex = 63;
-                        Parent = Strand;
-                    })
-
-                    Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = Bulb; })
-
-                    table.insert(Lights, { Glow = Glow, Bulb = Bulb, Phase = Index * 1.3 })
-                end
-            end
-
-            Lay()
-            Strand:GetPropertyChangedSignal("AbsoluteSize"):Connect(Lay)
-
-            OnFrame(function(_, Clock)
-                for _, Light in next, Lights do
-                    local On = 0.5 + 0.5 * math.sin(Clock * 2 + Light.Phase)
-                    Light.Glow.ImageTransparency = 0.35 + 0.5 * (1 - On)
-                    Light.Bulb.BackgroundTransparency = 0.05 + 0.45 * (1 - On)
-                end
-            end)
 
             -- icicles under the quick bar, if it's there
             if Library.QuickBar then
@@ -11918,7 +11836,7 @@ do
                 }, "winter/icicles"))
             end
         else
-            Fall(12, "halloween/leaf", 10, 16, 22, 44, 0.15, 0.4, true, {
+            Fall(9, "halloween/leaf", 10, 16, 22, 44, 0.15, 0.4, true, {
                 Color3.fromRGB(235, 125, 35), Color3.fromRGB(195, 70, 30),
                 Color3.fromRGB(240, 175, 55), Color3.fromRGB(150, 60, 40),
             })
@@ -12113,11 +12031,17 @@ do
             end)
         end
 
-        local Clock = 0
+        local Clock, Pending = 0, 0
 
         Connection = RunService.RenderStepped:Connect(function(Delta)
             -- nothing to do while the menu is closed
-            if not Window.Visible or Library.Unloaded then return end
+            if not Window.Visible or not Library.Toggled or Library.Unloaded then return end
+
+            -- 40 updates a second is smooth for slow drifting things and
+            -- leaves the rest of the frame to the game
+            Pending = Pending + Delta
+            if Pending < 1 / 40 then return end
+            Delta, Pending = Pending, 0
 
             Clock = Clock + Delta
             local Area = Layer.AbsoluteSize
