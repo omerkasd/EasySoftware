@@ -4876,6 +4876,20 @@ do
         local ToggleStroke = Library:RegisterStroke(ToggleInner, "OutlineColor")
         Library:RegisterCorner(ToggleInner, 0.5)
 
+        -- a check mark inside, dark on light accents and white on dark ones
+        local ToggleCheck = Library:CreateIcon("check", {
+            AnchorPoint = Vector2.new(0.5, 0.5);
+            ImageTransparency = 1;
+            Position = UDim2.fromScale(0.5, 0.5);
+            Size = UDim2.fromOffset(9, 9);
+            ZIndex = 7;
+            Parent = ToggleInner;
+        })
+
+        local function CheckColour() return Library:GetAccentTextColor() end
+        ToggleCheck.ImageColor3 = CheckColour()
+        Library.RegistryMap[ToggleCheck].Properties.ImageColor3 = CheckColour
+
         local ToggleLabel = Library:CreateLabel({
             Size = UDim2.new(1, -19, 0, 11); -- size of toggle box (13) + size offset of previous layout (6)
             Position = UDim2.new(0, 19, 0, 0);
@@ -4939,6 +4953,7 @@ do
             if Toggle.Disabled then
                 Library:Animate(ToggleLabel, { TextColor3 = Library.DisabledTextColor })
                 Library:Animate(ToggleInner, { BackgroundColor3 = Toggle.Value and Library.DisabledAccentColor or Library.MainColor })
+                Library:Animate(ToggleCheck, { ImageTransparency = Toggle.Value and 0.4 or 1 })
                 SetToggleStroke("DisabledOutlineColor")
 
                 Library.RegistryMap[ToggleInner].Properties.BackgroundColor3 = Toggle.Value and "DisabledAccentColor" or "MainColor"
@@ -4948,14 +4963,15 @@ do
                 return
             end
 
-            Library:Animate(ToggleLabel, { TextColor3 = Toggle.Risky and Library.RiskColor or Color3.new(1, 1, 1) })
+            Library:Animate(ToggleLabel, { TextColor3 = Toggle.Risky and Library.RiskColor or Library.FontColor })
             Library:Animate(ToggleInner, { BackgroundColor3 = Toggle.Value and Library.AccentColor or Library.MainColor })
+            Library:Animate(ToggleCheck, { ImageTransparency = Toggle.Value and 0 or 1 })
             SetToggleStroke(Toggle.Value and "AccentColorDark" or "OutlineColor")
 
             Library.RegistryMap[ToggleInner].Properties.BackgroundColor3 = Toggle.Value and "AccentColor" or "MainColor"
             Library.RegistryMap[ToggleInner].Properties.BorderColor3 = Toggle.Value and "AccentColorDark" or "OutlineColor"
 
-            Library.RegistryMap[ToggleLabel].Properties.TextColor3 = Toggle.Risky and "RiskColor" or nil
+            Library.RegistryMap[ToggleLabel].Properties.TextColor3 = Toggle.Risky and "RiskColor" or "FontColor"
         end
 
         function Toggle:OnChanged(Func)
@@ -5188,13 +5204,80 @@ do
             RichText = true;
         })
 
-        Library:OnHighlight(SliderOuter, SliderOuter,
-            { BorderColor3 = "AccentColor" },
-            { BorderColor3 = "Black" },
-            function()
-                return not Slider.Disabled
+        -- Modern look: the value sits at the right of the title, the bar is a
+        -- slim track with a knob. The full-height frame stays as the hit area.
+        -- Compact sliders keep the value inside the bar, so they keep the old bar.
+        local Knob = nil
+
+        if not Info.Compact then
+            SliderOuter.BackgroundTransparency = 1
+            SliderInner.BackgroundTransparency = 1
+
+            local OldStroke = SliderInner:FindFirstChildOfClass("UIStroke")
+            if OldStroke then OldStroke.Enabled = false end
+
+            local Track = Library:Create("Frame", {
+                AnchorPoint = Vector2.new(0, 0.5);
+                BackgroundColor3 = Library.MainColor;
+                BorderSizePixel = 0;
+                Position = UDim2.new(0, 0, 0.5, 0);
+                Size = UDim2.new(1, 0, 0, 5);
+                ZIndex = 6;
+                Parent = SliderInner;
+            })
+
+            Library:AddToRegistry(Track, { BackgroundColor3 = "MainColor"; })
+            Library:RegisterStroke(Track, "OutlineColor")
+            Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = Track; })
+
+            Fill.Parent = Track
+            HideBorderRight.Visible = false
+            HideBorderRight.Parent = nil
+            local FillCorner = Fill:FindFirstChildOfClass("UICorner")
+            if FillCorner then FillCorner.CornerRadius = UDim.new(1, 0) end
+
+            Knob = Library:Create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5);
+                BackgroundColor3 = Library.AccentColor;
+                BorderSizePixel = 0;
+                Position = UDim2.new(1, 0, 0.5, 0);
+                Size = UDim2.fromOffset(9, 9);
+                ZIndex = 8;
+                Parent = Fill;
+            })
+
+            Library:AddToRegistry(Knob, { BackgroundColor3 = "AccentColor"; })
+            Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = Knob; })
+            Library:Create("UIStroke", { Color = Color3.new(0, 0, 0); Transparency = 0.35; Parent = Knob; })
+
+            if SliderText then
+                DisplayLabel.Parent = SliderText
+                DisplayLabel.AnchorPoint = Vector2.new(1, 0)
+                DisplayLabel.Position = UDim2.new(1, -4, 0, 0)
+                DisplayLabel.Size = UDim2.new(0.6, 0, 1, 0)
+                DisplayLabel.TextSize = 13
+                DisplayLabel.TextTransparency = 0.3
+                DisplayLabel.TextXAlignment = Enum.TextXAlignment.Right
+                DisplayLabel.TextYAlignment = Enum.TextYAlignment.Bottom
+                DisplayLabel.ZIndex = 6
             end
-        )
+
+            SliderInner.MouseEnter:Connect(function()
+                if not Slider.Disabled then Library:Animate(Knob, { Size = UDim2.fromOffset(12, 12) }) end
+            end)
+
+            SliderInner.MouseLeave:Connect(function()
+                Library:Animate(Knob, { Size = UDim2.fromOffset(9, 9) })
+            end)
+        else
+            Library:OnHighlight(SliderOuter, SliderOuter,
+                { BorderColor3 = "AccentColor" },
+                { BorderColor3 = "Black" },
+                function()
+                    return not Slider.Disabled
+                end
+            )
+        end
 
         if typeof(Info.Tooltip) == "string" or typeof(Info.DisabledTooltip) == "string" then
             Tooltip = Library:AddToolTip(Info.Tooltip, Info.DisabledTooltip, SliderOuter)
@@ -5204,9 +5287,12 @@ do
 
         function Slider:UpdateColors()
             if SliderText then
-                SliderText.TextColor3 = Slider.Disabled and Library.DisabledAccentColor or Color3.new(1, 1, 1)
+                SliderText.TextColor3 = Slider.Disabled and Library.DisabledAccentColor or Library.FontColor
+                Library.RegistryMap[SliderText].Properties.TextColor3 = Slider.Disabled and "DisabledAccentColor" or "FontColor"
             end
-            DisplayLabel.TextColor3 = Slider.Disabled and Library.DisabledAccentColor or Color3.new(1, 1, 1)
+            DisplayLabel.TextColor3 = Slider.Disabled and Library.DisabledAccentColor or Library.FontColor
+            Library.RegistryMap[DisplayLabel].Properties.TextColor3 = Slider.Disabled and "DisabledAccentColor" or "FontColor"
+            if Knob then Knob.BackgroundColor3 = Slider.Disabled and Library.DisabledAccentColor or Library.AccentColor end
 
             HideBorderRight.BackgroundColor3 = Slider.Disabled and Library.DisabledAccentColor or Library.AccentColor
 
@@ -5245,8 +5331,8 @@ do
             local X = Library:MapValue(Slider.Value, Slider.Min, Slider.Max, 0, 1)
             Library:Animate(Fill, { Size = UDim2.new(X, 0, 1, 0) }, Instant and 0 or 0.5)
 
-            -- I have no idea what this is
-            HideBorderRight.Visible = not (X == 1 or X == 0)
+            -- covers the fill's right border on the old bar; the slim one has none
+            HideBorderRight.Visible = Info.Compact and not (X == 1 or X == 0) or false
         end
 
         function Slider:OnChanged(Func)
@@ -9135,7 +9221,7 @@ do
             local HalfV = math.rad(Camera.FieldOfView) / 2
             local HalfH = math.atan(math.tan(HalfV) * Aspect)
 
-            local Distance = Radius / math.sin(math.min(HalfV, HalfH)) * 0.82 / Display.Zoom
+            local Distance = Radius / math.sin(math.min(HalfV, HalfH)) * 0.68 / Display.Zoom
             local Turn = BoundsCFrame
                 * CFrame.Angles(0, math.rad(Display.Base) + Display.Yaw, 0)
                 * CFrame.Angles(math.rad(14), 0, 0)
@@ -9247,8 +9333,18 @@ do
             Button.Enabled = Enabled and true or false
             if NewText then Caption.Text = NewText end
 
-            Library:Animate(Frame, { BackgroundTransparency = Button.Enabled and 0 or (Primary and 0.65 or 0.3) })
-            Library:Animate(Caption, { TextTransparency = Button.Enabled and 0 or 0.5 })
+            -- a disabled primary turns into an outline with normal text, so
+            -- "Equipped" reads clearly instead of grey on grey
+            Library:Animate(Frame, { BackgroundTransparency = Button.Enabled and 0 or (Primary and 1 or 0.3) })
+            Library:Animate(Caption, { TextTransparency = Button.Enabled and 0 or (Primary and 0.15 or 0.5) })
+
+            if Primary then
+                local Colour = Button.Enabled and Library:GetAccentTextColor() or Library.FontColor
+                Caption.TextColor3 = Colour
+                Library.RegistryMap[Caption].Properties.TextColor3 = Button.Enabled
+                    and function() return Library:GetAccentTextColor() end or "FontColor"
+                if Stroke then Stroke.Transparency = Button.Enabled and 0 or 0.5 end
+            end
             if IconImage then Library:Animate(IconImage, { ImageTransparency = Button.Enabled and 0 or 0.5 }) end
         end
 
@@ -9272,6 +9368,7 @@ do
             Wear = true,
             AutoSpin = true,
             CardSize = 112,
+            Scale = 1,
             Callback = function() end,
         })
 
@@ -9284,6 +9381,7 @@ do
             Type = "SkinChanger",
             Value = {},          -- [item name] = { Skin = name, Wear = 0..1 }
             Favorites = {},      -- ["Item/Skin"] = true
+            Scale = 1,
             Callbacks = {},
             Views = {},
             Info = Info,
@@ -9493,6 +9591,20 @@ do
             end
         end
 
+        -- 0.7 to 1.4; every view (tab and panel) follows it
+        function Changer:SetScale(Scale)
+            Scale = math.clamp(math.floor((tonumber(Scale) or 1) * 10 + 0.5) / 10, 0.7, 1.4)
+            if Scale == Changer.Scale then return end
+
+            Changer.Scale = Scale
+
+            for _, View in next, Changer.Views do
+                View:SetScale(Scale)
+            end
+
+            Library:SafeCallback(Changer.Changed, Changer.Value)
+        end
+
         function Changer:CountEquipped()
             local Equipped, Total = 0, 0
 
@@ -9556,10 +9668,78 @@ do
 
             local Tabs = Library:Create("Frame", {
                 BackgroundTransparency = 1;
-                Size = UDim2.new(1, -170, 1, 0);
+                Size = UDim2.new(1, -260, 1, 0);
                 ZIndex = Z;
                 Parent = Top;
             })
+
+            -- size control: - 100% +, scales the whole view
+            local ScaleBox = Box({
+                AnchorPoint = Vector2.new(1, 0.5);
+                Position = UDim2.new(1, -168, 0.5, 0);
+                Size = UDim2.new(0, 82, 0, 22);
+                ZIndex = Z;
+                Parent = Top;
+            })
+
+            local ScaleLabel = Text({
+                Size = UDim2.fromScale(1, 1);
+                Text = "100%";
+                TextSize = 12;
+                TextXAlignment = Enum.TextXAlignment.Center;
+                ZIndex = Z + 1;
+                Parent = ScaleBox;
+            })
+
+            local function ScaleStep(Icon, Fallback, X, Anchor, Step)
+                local Region = Library:Create("TextButton", {
+                    AnchorPoint = Anchor;
+                    BackgroundTransparency = 1;
+                    Position = UDim2.new(X, 0, 0, 0);
+                    Size = UDim2.new(0, 22, 1, 0);
+                    Text = "";
+                    ZIndex = Z + 2;
+                    Parent = ScaleBox;
+                })
+
+                local Glyph = Text({
+                    Size = UDim2.fromScale(1, 1);
+                    Text = Fallback;
+                    TextSize = 14;
+                    TextTransparency = 0.3;
+                    TextXAlignment = Enum.TextXAlignment.Center;
+                    ZIndex = Z + 1;
+                    Parent = Region;
+                })
+
+                local Image = Library:CreateIcon(nil, {
+                    AnchorPoint = Vector2.new(0.5, 0.5);
+                    ImageTransparency = 0.3;
+                    Position = UDim2.fromScale(0.5, 0.5);
+                    Size = UDim2.fromOffset(11, 11);
+                    ZIndex = Z + 1;
+                    Parent = Region;
+                })
+
+                Library:SetIcon(Image, Icon, function() Glyph.Visible = false end)
+
+                Region.MouseEnter:Connect(function()
+                    Library:Animate(Image, { ImageTransparency = 0 })
+                    Library:Animate(Glyph, { TextTransparency = 0 })
+                end)
+
+                Region.MouseLeave:Connect(function()
+                    Library:Animate(Image, { ImageTransparency = 0.3 })
+                    Library:Animate(Glyph, { TextTransparency = 0.3 })
+                end)
+
+                Region.MouseButton1Click:Connect(function()
+                    Changer:SetScale((Changer.Scale or 1) + Step)
+                end)
+            end
+
+            ScaleStep("minus", "-", 0, Vector2.new(0, 0), -0.1)
+            ScaleStep("plus", "+", 1, Vector2.new(1, 0), 0.1)
 
             Library:Create("UIListLayout", {
                 Padding = UDim.new(0, 14);
@@ -9633,7 +9813,7 @@ do
                 CanvasSize = UDim2.new();
                 ScrollBarThickness = 2;
                 ScrollBarImageColor3 = Library.AccentColor;
-                Size = UDim2.new(0, 136, 1, -62);
+                Size = UDim2.new(0, 136, 1, -82);
                 ZIndex = Z;
                 Parent = Body;
             })
@@ -9643,7 +9823,7 @@ do
                 AnchorPoint = Vector2.new(0, 1);
                 BackgroundTransparency = 1;
                 Position = UDim2.fromScale(0, 1);
-                Size = UDim2.new(0, 130, 0, 54);
+                Size = UDim2.new(0, 130, 0, 74);
                 ZIndex = Z;
                 Parent = Body;
             })
@@ -9656,14 +9836,14 @@ do
                 Parent = Footer;
             })
 
-            local RandomButton = MakeButton(Footer, "Random", false, Z, {
-                Position = UDim2.fromOffset(0, 26);
-                Size = UDim2.new(0.5, -3, 0, 24);
+            local RandomButton = MakeButton(Footer, "Randomize", false, Z, {
+                Position = UDim2.fromOffset(0, 20);
+                Size = UDim2.new(1, 0, 0, 24);
             }, "dice")
 
-            local ResetAllButton = MakeButton(Footer, "Reset", false, Z, {
-                Position = UDim2.new(0.5, 3, 0, 26);
-                Size = UDim2.new(0.5, -3, 0, 24);
+            local ResetAllButton = MakeButton(Footer, "Reset all", false, Z, {
+                Position = UDim2.fromOffset(0, 50);
+                Size = UDim2.new(1, 0, 0, 24);
             }, "reset")
 
             Library:AddToRegistry(ItemList, { ScrollBarImageColor3 = "AccentColor"; })
@@ -9686,7 +9866,7 @@ do
 
             --// Preview card \\--
             local PreviewCard = Box({
-                Size = UDim2.new(1, 0, 0.46, -4);
+                Size = UDim2.new(1, 0, 0.42, -4);
                 ZIndex = Z;
                 Parent = Right;
             })
@@ -9897,7 +10077,7 @@ do
             --// Grid \\--
             local GridHeader = Library:Create("Frame", {
                 BackgroundTransparency = 1;
-                Position = UDim2.new(0, 0, 0.46, 4);
+                Position = UDim2.new(0, 0, 0.42, 4);
                 Size = UDim2.new(1, 0, 0, 20);
                 ZIndex = Z;
                 Parent = Right;
@@ -9978,10 +10158,10 @@ do
                 BottomImage = "";
                 TopImage = "";
                 CanvasSize = UDim2.new();
-                Position = UDim2.new(0, 0, 0.46, 28);
+                Position = UDim2.new(0, 0, 0.42, 28);
                 ScrollBarThickness = 2;
                 ScrollBarImageColor3 = Library.AccentColor;
-                Size = UDim2.new(1, 0, 0.54, -28);
+                Size = UDim2.new(1, 0, 0.58, -28);
                 ZIndex = Z;
                 Parent = Right;
             })
@@ -10003,7 +10183,7 @@ do
             })
 
             local EmptyGrid = Text({
-                Position = UDim2.new(0, 0, 0.46, 40);
+                Position = UDim2.new(0, 0, 0.42, 40);
                 Size = UDim2.new(1, 0, 0, 16);
                 Text = "Nothing matches";
                 TextSize = 12;
@@ -10017,12 +10197,12 @@ do
             local Cell = Info.CardSize
 
             local function FitGrid()
-                local Width = Grid.AbsoluteSize.X - 8
+                local Width = Grid.AbsoluteSize.X / (Changer.Scale or 1) - 8
                 if Width <= 0 then return end
 
                 local Columns = math.max(math.floor((Width + 6) / (Info.CardSize + 6)), 2)
                 Cell = math.floor((Width - 6 * (Columns - 1)) / Columns)
-                GridLayout.CellSize = UDim2.fromOffset(Cell, math.floor(Cell * 0.72) + 36)
+                GridLayout.CellSize = UDim2.fromOffset(Cell, math.floor(Cell * 0.6) + 38)
             end
 
             Grid:GetPropertyChangedSignal("AbsoluteSize"):Connect(FitGrid)
@@ -10806,6 +10986,17 @@ do
 
             View.UpdateFilters = RefreshFilters
 
+            -- the view is drawn at 1/Scale of its frame and scaled back up, so it
+            -- always fills the frame exactly, just bigger or smaller inside
+            local RootScale = Library:Create("UIScale", { Scale = 1; Parent = Root; })
+
+            function View:SetScale(Scale)
+                RootScale.Scale = Scale
+                Root.Size = UDim2.fromScale(1 / Scale, 1 / Scale)
+                ScaleLabel.Text = math.floor(Scale * 100 + 0.5) .. "%"
+                task.defer(FitGrid)
+            end
+
             function View:RefreshEquipped()
                 RefreshItems()
                 RefreshCards()
@@ -10917,7 +11108,7 @@ do
 
                     task.delay(2, function()
                         if os.clock() - ResetArmed >= 2 then
-                            ResetAllButton.Label.Text = "Reset"
+                            ResetAllButton.Label.Text = "Reset all"
                         end
                     end)
 
@@ -10925,7 +11116,7 @@ do
                 end
 
                 ResetArmed = 0
-                ResetAllButton.Label.Text = "Reset"
+                ResetAllButton.Label.Text = "Reset all"
                 Changer:Reset()
 
                 if View.Item then Select(View.Item, nil) end
@@ -11042,6 +11233,7 @@ do
             end
 
             View:Rebuild()
+            View:SetScale(Changer.Scale or 1)
             FitGrid()
             RefreshFilters()
             RefreshCounter()
@@ -11203,6 +11395,7 @@ do
             return Panel
         end
 
+        Changer.Scale = math.clamp(tonumber(Info.Scale) or 1, 0.7, 1.4)
         Changer:SetValue(Info.Default)
         Options[Idx] = Changer
 
