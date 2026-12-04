@@ -253,6 +253,7 @@ local Library = {
     CornerRadius = 5;
     Corners = {};
     AnimationSpeed = 0.12;
+    MenuToggleCallbacks = {};
     TooltipDelay = 0.5;   -- seconds the mouse rests on an element before its tooltip shows
     ShowTooltips = true;
     BlurEnabled = true;
@@ -6204,6 +6205,7 @@ do
             TextSize = 12,
             Enabled = true,
             Rotation = 0,
+            Zoom = 1,
             Skeleton = false,
             HeadDot = false,
             BoxFill = 0,
@@ -6854,6 +6856,8 @@ do
         end
 
         local Yaw = 0
+        local Zoom = 1
+        local MIN_ZOOM, MAX_ZOOM = 0.45, 1.3
 
         -- Sizes the box to the model's proportions, then puts the camera
         -- exactly far enough away that the model fills it.
@@ -6883,12 +6887,14 @@ do
 
             local Aspect = Size and math.clamp(Wide / Size.Y, 0.35, 0.85) or 0.55
 
-            local H = math.floor(Area.Y * 0.66)
+            -- zooming scales the box with the model, the way a nearer or
+            -- farther player looks; text stays the same size like real ESP
+            local H = math.floor(Area.Y * 0.66 * Zoom)
             local W = math.floor(H * Aspect)
 
             -- keep room either side for text on the left and right
-            if W > Area.X * 0.46 then
-                W = math.floor(Area.X * 0.46)
+            if W > Area.X * 0.46 * Zoom then
+                W = math.floor(Area.X * 0.46 * Zoom)
             end
 
             RigBox.Size = UDim2.fromOffset(W, H)
@@ -7041,7 +7047,7 @@ do
             Font = Library.Font,
             Position = UDim2.new(1, 0, 1, -14),
             Size = UDim2.new(1, 0, 0, 24),
-            Text = "drag pieces to move · drag the model to turn it",
+            Text = "drag to turn · scroll to zoom",
             TextColor3 = Library.FontColor,
             TextSize = 12,
             TextTransparency = 0.55,
@@ -7359,6 +7365,7 @@ do
                 if Now - Turn.LastClick < 0.3 then
                     Turn.LastClick = 0
                     Panel:SetRotation(0)
+                    Panel:SetZoom(1)
                     return
                 end
 
@@ -7367,6 +7374,32 @@ do
                 Turn.X = Mouse.X
             end)
         end)
+
+        -- Scroll over the preview to zoom. The page behind it would scroll too,
+        -- so its scrolling frame is paused while the mouse is here.
+        local Scroller = nil
+
+        Preview.MouseEnter:Connect(function()
+            Scroller = Holder:FindFirstAncestorWhichIsA("ScrollingFrame")
+            if Scroller then Scroller.ScrollingEnabled = false end
+        end)
+
+        Preview.MouseLeave:Connect(function()
+            if Scroller then Scroller.ScrollingEnabled = true end
+            Scroller = nil
+        end)
+
+        Preview.InputChanged:Connect(function(Input)
+            if Input.UserInputType ~= Enum.UserInputType.MouseWheel then return end
+            Panel:SetZoom(Zoom + (Input.Position.Z > 0 and 0.1 or -0.1))
+        end)
+
+        -- 1 is the default framing; 0.45 to 1.3
+        function Panel:SetZoom(Value)
+            Zoom = math.clamp(tonumber(Value) or 1, MIN_ZOOM, MAX_ZOOM)
+            Panel.Zoom = Zoom
+            Layout()
+        end
 
         -- Degrees; 0 faces the camera.
         function Panel:SetRotation(Degrees)
@@ -7672,6 +7705,7 @@ do
         Panel:SetSkeleton(Info.Skeleton)
         Panel:SetHeadDot(Info.HeadDot)
         Yaw = math.rad(tonumber(Info.Rotation) or 0)
+        Zoom = math.clamp(tonumber(Info.Zoom) or 1, MIN_ZOOM, MAX_ZOOM)
         Panel:SetChams(Info.Chams.Enabled, Info.Chams.Color, Info.Chams.Transparency)
 
         --// What stands in the box \\--
@@ -8689,9 +8723,1702 @@ do
     Library.QuickBar = QuickOuter
     Library.RefreshQuickBar = Refresh
 
+    -- extra buttons, e.g. the skin changer panel
+    function Library.AddQuickBarButton(Name, Get, Toggle)
+        local Entry = AddButton(Name, Get, Toggle)
+        Measure()
+        Refresh()
+        return Entry
+    end
+
     function Library:SetQuickBarVisibility(Bool)
         QuickOuter.Visible = Bool and true or false
         Refresh()
+    end
+end
+
+--// Skin changer \\--
+-- One changer holds the data and what is equipped. It can be shown inside a
+-- tab, as its own panel opened from the quick bar, or both; every view
+-- shares the same equipped state.
+do
+    local DefaultRarities = {
+        { Name = "Common",    Color = Color3.fromRGB(176, 195, 217) },
+        { Name = "Uncommon",  Color = Color3.fromRGB(94, 152, 217) },
+        { Name = "Rare",      Color = Color3.fromRGB(75, 105, 255) },
+        { Name = "Epic",      Color = Color3.fromRGB(136, 71, 255) },
+        { Name = "Legendary", Color = Color3.fromRGB(211, 44, 230) },
+        { Name = "Mythic",    Color = Color3.fromRGB(235, 75, 75) },
+        { Name = "Exotic",    Color = Color3.fromRGB(228, 174, 57) },
+    }
+
+    local function WearName(Wear)
+        if Wear < 0.07 then return "Factory New" end
+        if Wear < 0.15 then return "Minimal Wear" end
+        if Wear < 0.38 then return "Field-Tested" end
+        if Wear < 0.45 then return "Well-Worn" end
+        return "Battle-Scarred"
+    end
+
+    local function AssetString(Value)
+        if typeof(Value) == "number" then return "rbxassetid://" .. Value end
+        if typeof(Value) == "string" and Value ~= "" then
+            if Value:match("^%d+$") then return "rbxassetid://" .. Value end
+            return Value
+        end
+        return nil
+    end
+
+    local function IsShown(Gui)
+        while Gui and Gui ~= ScreenGui do
+            if Gui:IsA("GuiObject") and not Gui.Visible then return false end
+            Gui = Gui.Parent
+        end
+        return Gui == ScreenGui
+    end
+
+    -- plain text, themed, no outline (the library's labels carry a stroke)
+    local function Text(Props)
+        local Label = Library:Create("TextLabel", {
+            BackgroundTransparency = 1;
+            Font = Library.Font;
+            TextColor3 = Library.FontColor;
+            TextSize = 13;
+            TextXAlignment = Enum.TextXAlignment.Left;
+            TextTruncate = Enum.TextTruncate.AtEnd;
+        })
+
+        Library:AddToRegistry(Label, { TextColor3 = "FontColor"; Font = "Font"; })
+        return Library:Create(Label, Props)
+    end
+
+    local function Box(Props, Stroke, Corner)
+        local Frame = Library:Create("Frame", {
+            BackgroundColor3 = Library.MainColor;
+            BorderSizePixel = 0;
+        })
+
+        Library:AddToRegistry(Frame, { BackgroundColor3 = "MainColor"; })
+        Library:Create(Frame, Props)
+
+        local StrokeInst = nil
+        if Stroke ~= false then StrokeInst = Library:RegisterStroke(Frame, Stroke or "OutlineColor") end
+        Library:RegisterCorner(Frame, Corner or 0.6)
+
+        return Frame, StrokeInst
+    end
+
+    --// Clone something into a viewport safely \\--
+    local function ClonePreview(Source)
+        if typeof(Source) ~= "Instance" then return nil end
+
+        local Ok, Copy = pcall(function()
+            local Archivable = Source.Archivable
+            Source.Archivable = true
+            local Clone = Source:Clone()
+            Source.Archivable = Archivable
+            return Clone
+        end)
+
+        if not Ok or not Copy then return nil end
+
+        -- parts, tools and accessories get wrapped so GetBoundingBox works
+        if not Copy:IsA("Model") then
+            local Wrap = Instance.new("Model")
+            Copy.Parent = Wrap
+            if Copy:IsA("BasePart") then Wrap.PrimaryPart = Copy end
+            Copy = Wrap
+        end
+
+        for _, Child in next, Copy:GetDescendants() do
+            if Child:IsA("BaseScript") or Child:IsA("Sound") or Child:IsA("ParticleEmitter")
+                or Child:IsA("Beam") or Child:IsA("Trail") or Child:IsA("BillboardGui") or Child:IsA("Light") then
+                pcall(function() Child:Destroy() end)
+            elseif Child:IsA("BasePart") then
+                Child.Anchored = true
+                Child.CanCollide = false
+                Child.CastShadow = false
+            end
+        end
+
+        return Copy
+    end
+
+    -- An image or a 3D model filling a frame. The model's bounds are read once
+    -- when it is set, so turning it every frame is just a camera move.
+    local function MakeDisplay(Parent, Z, FOV)
+        local Display = { Yaw = 0, Zoom = 1, Base = 90, Model = nil }
+
+        local Image = Library:Create("ImageLabel", {
+            BackgroundTransparency = 1;
+            Image = "";
+            ScaleType = Enum.ScaleType.Fit;
+            Size = UDim2.fromScale(1, 1);
+            Visible = false;
+            ZIndex = Z;
+            Parent = Parent;
+        })
+
+        local Viewport = Library:Create("ViewportFrame", {
+            Ambient = Color3.fromRGB(170, 170, 170);
+            BackgroundTransparency = 1;
+            LightColor = Color3.new(1, 1, 1);
+            LightDirection = Vector3.new(-0.4, -1, -0.6);
+            Size = UDim2.fromScale(1, 1);
+            Visible = false;
+            ZIndex = Z;
+            Parent = Parent;
+        })
+
+        local Camera = Library:Create("Camera", { FieldOfView = FOV or 30; Parent = Viewport; })
+        Viewport.CurrentCamera = Camera
+
+        local Empty = Text({
+            AnchorPoint = Vector2.new(0.5, 0.5);
+            Position = UDim2.fromScale(0.5, 0.5);
+            Size = UDim2.new(1, -8, 0, 14);
+            Text = "no preview";
+            TextSize = 12;
+            TextTransparency = 0.6;
+            TextXAlignment = Enum.TextXAlignment.Center;
+            Visible = false;
+            ZIndex = Z;
+            Parent = Parent;
+        })
+
+        local BoundsCFrame, Radius = nil, 1
+
+        function Display:Fit()
+            if not Display.Model or not BoundsCFrame then return end
+
+            local Area = Viewport.AbsoluteSize
+            local Aspect = (Area.X > 0 and Area.Y > 0) and Area.X / Area.Y or 1
+            local HalfV = math.rad(Camera.FieldOfView) / 2
+            local HalfH = math.atan(math.tan(HalfV) * Aspect)
+
+            local Distance = Radius / math.sin(math.min(HalfV, HalfH)) * 0.82 / Display.Zoom
+            local Turn = BoundsCFrame
+                * CFrame.Angles(0, math.rad(Display.Base) + Display.Yaw, 0)
+                * CFrame.Angles(math.rad(14), 0, 0)
+
+            Camera.CFrame = CFrame.lookAt(BoundsCFrame.Position + Turn.LookVector * Distance, BoundsCFrame.Position)
+        end
+
+        -- Source: { Image = id or url, Model = Instance, ViewAngle = degrees }
+        function Display:Set(Source)
+            if Display.Model then
+                Display.Model:Destroy()
+                Display.Model = nil
+            end
+
+            Display.Yaw, Display.Zoom = 0, 1
+            Display.Base = (Source and tonumber(Source.ViewAngle)) or 90
+            BoundsCFrame = nil
+
+            local Model = Source and ClonePreview(Source.Model)
+            local ImageId = Source and AssetString(Source.Image)
+
+            if Model then
+                Model.Parent = Viewport
+                Display.Model = Model
+
+                local Ok, CF, Size = pcall(function() return Model:GetBoundingBox() end)
+                if Ok and typeof(Size) == "Vector3" then
+                    BoundsCFrame, Radius = CF, math.max(Size.Magnitude / 2, 0.1)
+                end
+            end
+
+            Viewport.Visible = Display.Model ~= nil
+            Image.Visible = not Viewport.Visible and ImageId ~= nil
+            Image.Image = Image.Visible and ImageId or ""
+            Empty.Visible = not Viewport.Visible and not Image.Visible
+
+            Display:Fit()
+        end
+
+        function Display:Destroy()
+            if Display.Model then Display.Model:Destroy() end
+            Image:Destroy()
+            Viewport:Destroy()
+            Empty:Destroy()
+        end
+
+        Viewport:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            Display:Fit()
+        end)
+
+        Display.Viewport = Viewport
+        return Display
+    end
+
+    --// Buttons used by the preview \\--
+    local function MakeButton(Parent, Label, Primary, Z, Props)
+        local Frame, Stroke = Box(Props, Primary and "AccentColor" or "OutlineColor", 0.6)
+        Frame.ZIndex = Z
+        Frame.Parent = Parent
+
+        if Primary then
+            Frame.BackgroundColor3 = Library.AccentColor
+            Library.RegistryMap[Frame].Properties.BackgroundColor3 = "AccentColor"
+        end
+
+        local Caption = Text({
+            Size = UDim2.fromScale(1, 1);
+            Text = Label;
+            TextSize = 13;
+            TextXAlignment = Enum.TextXAlignment.Center;
+            ZIndex = Z + 1;
+            Parent = Frame;
+        })
+
+        local Region = Library:Create("TextButton", {
+            BackgroundTransparency = 1;
+            Size = UDim2.fromScale(1, 1);
+            Text = "";
+            ZIndex = Z + 2;
+            Parent = Frame;
+        })
+
+        local Button = { Frame = Frame, Label = Caption, Region = Region, Enabled = true }
+
+        function Button:SetEnabled(Enabled, NewText)
+            Button.Enabled = Enabled and true or false
+            if NewText then Caption.Text = NewText end
+
+            Library:Animate(Frame, { BackgroundTransparency = Button.Enabled and 0 or (Primary and 0.65 or 0.3) })
+            Library:Animate(Caption, { TextTransparency = Button.Enabled and 0 or 0.5 })
+        end
+
+        Region.MouseEnter:Connect(function()
+            if Button.Enabled and Stroke then Library:Animate(Stroke, { Color = Library.AccentColor }) end
+        end)
+
+        Region.MouseLeave:Connect(function()
+            if Stroke then Library:Animate(Stroke, { Color = Primary and Library.AccentColor or Library.OutlineColor }) end
+        end)
+
+        return Button
+    end
+
+    function Library:CreateSkinChanger(Idx, Info)
+        Info = Library:Validate(Info or {}, {
+            Title = "Skins",
+            Categories = {},
+            Default = {},
+            Rarities = {},
+            Wear = true,
+            AutoSpin = true,
+            CardSize = 112,
+            Callback = function() end,
+        })
+
+        -- a flat Items list is one unnamed category
+        if #Info.Categories == 0 and typeof(Info.Items) == "table" then
+            Info.Categories = { { Name = "All", Items = Info.Items } }
+        end
+
+        local Changer = {
+            Type = "SkinChanger",
+            Value = {},          -- [item name] = { Skin = name, Wear = 0..1 }
+            Callbacks = {},
+            Views = {},
+            Info = Info,
+            Index = Idx,
+        }
+
+        --// Data \\--
+        local Categories, ItemsByName = {}, {}
+        local RarityColor, RarityRank = {}, {}
+
+        local function Index()
+            Categories, ItemsByName = Info.Categories, {}
+
+            for _, Category in next, Categories do
+                Category.Items = Category.Items or {}
+
+                for _, Item in next, Category.Items do
+                    Item.Skins = Item.Skins or {}
+                    Item.Category = Category
+                    Item.SkinsByName = {}
+
+                    for _, Skin in next, Item.Skins do
+                        Item.SkinsByName[Skin.Name] = Skin
+                    end
+
+                    ItemsByName[Item.Name] = Item
+                end
+            end
+        end
+
+        local function IndexRarities()
+            RarityColor, RarityRank = {}, {}
+
+            local List = #Info.Rarities > 0 and Info.Rarities or DefaultRarities
+            for Rank, Rarity in next, List do
+                RarityColor[Rarity.Name] = Rarity.Color
+                RarityRank[Rarity.Name] = Rank
+            end
+        end
+
+        Index()
+        IndexRarities()
+
+        local function ColourOf(Skin)
+            return Skin and RarityColor[Skin.Rarity] or Color3.fromRGB(150, 150, 150)
+        end
+
+        function Changer:GetEquipped(ItemName)
+            local Entry = Changer.Value[ItemName]
+            local Item = ItemsByName[ItemName]
+            if not Entry or not Item then return nil, nil end
+
+            return Item.SkinsByName[Entry.Skin], Entry.Wear
+        end
+
+        --// Firing \\--
+        local function Fire(ItemName)
+            local Skin, Wear = Changer:GetEquipped(ItemName)
+            Library:SafeCallback(Info.Callback, ItemName, Skin, Wear)
+            Library:SafeCallback(Changer.Changed, Changer.Value)
+
+            for _, Callback in next, Changer.Callbacks do
+                Library:SafeCallback(Callback, Changer.Value)
+            end
+        end
+
+        local function RefreshViews()
+            for _, View in next, Changer.Views do
+                View:RefreshEquipped()
+            end
+        end
+
+        -- Wear is 0 to 1 and optional.
+        function Changer:Equip(ItemName, SkinName, Wear)
+            local Item = ItemsByName[ItemName]
+            if not Item then return false end
+
+            if SkinName == nil then
+                return Changer:Unequip(ItemName)
+            end
+
+            if not Item.SkinsByName[SkinName] then return false end
+
+            Wear = math.clamp(tonumber(Wear) or 0, 0, 1)
+            local Old = Changer.Value[ItemName]
+
+            if Old and Old.Skin == SkinName and Old.Wear == Wear then return true end
+
+            Changer.Value[ItemName] = { Skin = SkinName, Wear = Wear }
+            RefreshViews()
+            Fire(ItemName)
+
+            return true
+        end
+
+        function Changer:Unequip(ItemName)
+            if not Changer.Value[ItemName] then return false end
+
+            Changer.Value[ItemName] = nil
+            RefreshViews()
+            Fire(ItemName)
+
+            return true
+        end
+
+        -- Replaces everything that is equipped; fires the callback for each
+        -- item whose skin changed (that is how a loaded config gets applied).
+        function Changer:SetValue(Value)
+            Value = typeof(Value) == "table" and Value or {}
+
+            local Touched = {}
+            for Name in next, Changer.Value do Touched[Name] = true end
+            for Name in next, Value do Touched[Name] = true end
+
+            local Old = Changer.Value
+            Changer.Value = {}
+
+            for Name, Entry in next, Value do
+                local Item = ItemsByName[Name]
+                if Item and typeof(Entry) == "table" and Item.SkinsByName[Entry.Skin] then
+                    Changer.Value[Name] = { Skin = Entry.Skin, Wear = math.clamp(tonumber(Entry.Wear) or 0, 0, 1) }
+                end
+            end
+
+            RefreshViews()
+
+            for Name in next, Touched do
+                local A, B = Old[Name], Changer.Value[Name]
+                if (A and A.Skin) ~= (B and B.Skin) or (A and A.Wear) ~= (B and B.Wear) then
+                    Fire(Name)
+                end
+            end
+        end
+
+        function Changer:OnChanged(Func)
+            table.insert(Changer.Callbacks, Func)
+            Library:SafeCallback(Func, Changer.Value)
+        end
+
+        -- Swap the data after creating it (e.g. once the game's skins load).
+        function Changer:SetCategories(NewCategories)
+            Info.Categories = NewCategories or {}
+            Index()
+
+            for Name in next, Changer.Value do
+                if not ItemsByName[Name] then Changer.Value[Name] = nil end
+            end
+
+            for _, View in next, Changer.Views do
+                View:Rebuild()
+            end
+        end
+
+        --// One view: categories, items, preview and grid \\--
+        local function CreateView(Parent, Z)
+            local View = {
+                Category = Categories[1],
+                Item = nil,
+                Selected = nil,   -- the previewed skin table; nil = stock
+                Wear = 0,
+                Search = "",
+                Sort = "Rarity",
+                Dragging = false,
+            }
+
+            local Root = Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Size = UDim2.fromScale(1, 1);
+                ZIndex = Z;
+                Parent = Parent;
+            })
+
+            View.Root = Root
+
+            --// Top: category tabs and search \\--
+            local Top = Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Size = UDim2.new(1, 0, 0, 26);
+                ZIndex = Z;
+                Parent = Root;
+            })
+
+            local Tabs = Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Size = UDim2.new(1, -170, 1, 0);
+                ZIndex = Z;
+                Parent = Top;
+            })
+
+            Library:Create("UIListLayout", {
+                Padding = UDim.new(0, 14);
+                FillDirection = Enum.FillDirection.Horizontal;
+                VerticalAlignment = Enum.VerticalAlignment.Center;
+                SortOrder = Enum.SortOrder.LayoutOrder;
+                Parent = Tabs;
+            })
+
+            local SearchFrame = Box({
+                AnchorPoint = Vector2.new(1, 0.5);
+                Position = UDim2.new(1, 0, 0.5, 0);
+                Size = UDim2.new(0, 160, 0, 22);
+                ZIndex = Z;
+                Parent = Top;
+            })
+
+            local SearchBox = Library:Create("TextBox", {
+                BackgroundTransparency = 1;
+                ClearTextOnFocus = false;
+                Font = Library.Font;
+                PlaceholderColor3 = Color3.fromRGB(120, 120, 120);
+                PlaceholderText = "Search skins";
+                Position = UDim2.fromOffset(8, 0);
+                Size = UDim2.new(1, -16, 1, 0);
+                Text = "";
+                TextColor3 = Library.FontColor;
+                TextSize = 13;
+                TextXAlignment = Enum.TextXAlignment.Left;
+                ZIndex = Z + 1;
+                Parent = SearchFrame;
+            })
+
+            Library:AddToRegistry(SearchBox, { TextColor3 = "FontColor"; Font = "Font"; })
+
+            local Line = Library:Create("Frame", {
+                BackgroundColor3 = Library.OutlineColor;
+                BorderSizePixel = 0;
+                Position = UDim2.fromOffset(0, 32);
+                Size = UDim2.new(1, 0, 0, 1);
+                ZIndex = Z;
+                Parent = Root;
+            })
+
+            Library:AddToRegistry(Line, { BackgroundColor3 = "OutlineColor"; })
+
+            --// Body \\--
+            local Body = Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Position = UDim2.fromOffset(0, 40);
+                Size = UDim2.new(1, 0, 1, -40);
+                ZIndex = Z;
+                Parent = Root;
+            })
+
+            local ItemList = Library:Create("ScrollingFrame", {
+                AutomaticCanvasSize = Enum.AutomaticSize.Y;
+                BackgroundTransparency = 1;
+                BorderSizePixel = 0;
+                BottomImage = "";
+                TopImage = "";
+                CanvasSize = UDim2.new();
+                ScrollBarThickness = 2;
+                ScrollBarImageColor3 = Library.AccentColor;
+                Size = UDim2.new(0, 136, 1, 0);
+                ZIndex = Z;
+                Parent = Body;
+            })
+
+            Library:AddToRegistry(ItemList, { ScrollBarImageColor3 = "AccentColor"; })
+
+            Library:Create("UIListLayout", {
+                Padding = UDim.new(0, 4);
+                SortOrder = Enum.SortOrder.LayoutOrder;
+                Parent = ItemList;
+            })
+
+            Library:Create("UIPadding", { PaddingRight = UDim.new(0, 6); Parent = ItemList; })
+
+            local Right = Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Position = UDim2.fromOffset(144, 0);
+                Size = UDim2.new(1, -144, 1, 0);
+                ZIndex = Z;
+                Parent = Body;
+            })
+
+            --// Preview card \\--
+            local PreviewCard = Box({
+                Size = UDim2.new(1, 0, 0.46, -4);
+                ZIndex = Z;
+                Parent = Right;
+            })
+
+            local Stage = Box({
+                BackgroundColor3 = Library.BackgroundColor;
+                ClipsDescendants = true;
+                Position = UDim2.fromOffset(8, 8);
+                Size = UDim2.new(0.56, -8, 1, -16);
+                ZIndex = Z + 1;
+                Parent = PreviewCard;
+            }, false)
+
+            Library.RegistryMap[Stage].Properties.BackgroundColor3 = "BackgroundColor"
+
+            Library:Create("UIGradient", {
+                Rotation = 90;
+                Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(140, 140, 140));
+                Parent = Stage;
+            })
+
+            -- a strip of the rarity colour along the bottom of the stage
+            local StageGlow = Library:Create("Frame", {
+                AnchorPoint = Vector2.new(0, 1);
+                BackgroundColor3 = Color3.new(1, 1, 1);
+                BackgroundTransparency = 0.55;
+                BorderSizePixel = 0;
+                Position = UDim2.fromScale(0, 1);
+                Size = UDim2.new(1, 0, 0.35, 0);
+                ZIndex = Z + 1;
+                Parent = Stage;
+            })
+
+            Library:Create("UIGradient", {
+                Rotation = 90;
+                Transparency = NumberSequence.new(1, 0.35);
+                Parent = StageGlow;
+            })
+
+            local Big = MakeDisplay(Stage, Z + 2, 30)
+
+            local StageHint = Text({
+                AnchorPoint = Vector2.new(1, 1);
+                Position = UDim2.new(1, -6, 1, -4);
+                Size = UDim2.new(1, -12, 0, 12);
+                Text = "drag to turn · scroll to zoom";
+                TextSize = 11;
+                TextTransparency = 0.6;
+                TextXAlignment = Enum.TextXAlignment.Right;
+                Visible = false;
+                ZIndex = Z + 3;
+                Parent = Stage;
+            })
+
+            local InfoFrame = Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Position = UDim2.new(0.56, 10, 0, 10);
+                Size = UDim2.new(0.44, -20, 1, -20);
+                ZIndex = Z + 1;
+                Parent = PreviewCard;
+            })
+
+            local ItemLabel = Text({
+                Size = UDim2.new(1, 0, 0, 14);
+                TextSize = 12;
+                TextTransparency = 0.45;
+                ZIndex = Z + 2;
+                Parent = InfoFrame;
+            })
+
+            local SkinLabel = Text({
+                Position = UDim2.fromOffset(0, 15);
+                Size = UDim2.new(1, 0, 0, 20);
+                TextSize = 17;
+                ZIndex = Z + 2;
+                Parent = InfoFrame;
+            })
+
+            local RarityChip = Library:Create("Frame", {
+                AutomaticSize = Enum.AutomaticSize.X;
+                BackgroundColor3 = Color3.new(1, 1, 1);
+                BackgroundTransparency = 0.8;
+                BorderSizePixel = 0;
+                Position = UDim2.fromOffset(0, 40);
+                Size = UDim2.new(0, 0, 0, 16);
+                ZIndex = Z + 2;
+                Parent = InfoFrame;
+            })
+
+            Library:Create("UICorner", { CornerRadius = UDim.new(0, 4); Parent = RarityChip; })
+            Library:Create("UIPadding", { PaddingLeft = UDim.new(0, 6); PaddingRight = UDim.new(0, 6); Parent = RarityChip; })
+
+            local RarityLabel = Library:Create("TextLabel", {
+                AutomaticSize = Enum.AutomaticSize.X;
+                BackgroundTransparency = 1;
+                Font = Library.Font;
+                Size = UDim2.new(0, 0, 1, 0);
+                Text = "";
+                TextSize = 11;
+                ZIndex = Z + 3;
+                Parent = RarityChip;
+            })
+
+            Library:AddToRegistry(RarityLabel, { Font = "Font"; })
+
+            local DescLabel = Text({
+                Position = UDim2.fromOffset(0, 62);
+                Size = UDim2.new(1, 0, 1, -62 - 76);
+                TextSize = 12;
+                TextTransparency = 0.4;
+                TextTruncate = Enum.TextTruncate.AtEnd;
+                TextWrapped = true;
+                TextYAlignment = Enum.TextYAlignment.Top;
+                ZIndex = Z + 2;
+                Parent = InfoFrame;
+            })
+
+            -- wear: a small slider, only for real skins
+            local WearFrame = Library:Create("Frame", {
+                AnchorPoint = Vector2.new(0, 1);
+                BackgroundTransparency = 1;
+                Position = UDim2.new(0, 0, 1, -32);
+                Size = UDim2.new(1, 0, 0, 34);
+                Visible = Info.Wear;
+                ZIndex = Z + 2;
+                Parent = InfoFrame;
+            })
+
+            local WearLabel = Text({
+                Size = UDim2.new(1, 0, 0, 14);
+                TextSize = 12;
+                ZIndex = Z + 2;
+                Parent = WearFrame;
+            })
+
+            local WearTrack = Library:Create("Frame", {
+                BackgroundColor3 = Library.BackgroundColor;
+                BorderSizePixel = 0;
+                Position = UDim2.fromOffset(0, 20);
+                Size = UDim2.new(1, 0, 0, 6);
+                ZIndex = Z + 2;
+                Parent = WearFrame;
+            })
+
+            Library:AddToRegistry(WearTrack, { BackgroundColor3 = "BackgroundColor"; })
+            Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = WearTrack; })
+
+            -- the usual wear bands, from fresh to worn
+            Library:Create("UIGradient", {
+                Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, Color3.fromRGB(80, 200, 120)),
+                    ColorSequenceKeypoint.new(0.4, Color3.fromRGB(230, 200, 80)),
+                    ColorSequenceKeypoint.new(1, Color3.fromRGB(220, 80, 70)),
+                });
+                Parent = Library:Create("Frame", {
+                    BackgroundColor3 = Color3.new(1, 1, 1);
+                    BackgroundTransparency = 0.55;
+                    BorderSizePixel = 0;
+                    Size = UDim2.fromScale(1, 1);
+                    ZIndex = Z + 2;
+                    Parent = WearTrack;
+                    Name = "Bands";
+                });
+            })
+
+            Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = WearTrack.Bands; })
+
+            local WearKnob = Library:Create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5);
+                BackgroundColor3 = Color3.new(1, 1, 1);
+                BorderSizePixel = 0;
+                Position = UDim2.fromScale(0, 0.5);
+                Size = UDim2.fromOffset(10, 10);
+                ZIndex = Z + 3;
+                Parent = WearTrack;
+            })
+
+            Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = WearKnob; })
+            Library:Create("UIStroke", { Color = Color3.new(0, 0, 0); Transparency = 0.3; Parent = WearKnob; })
+
+            local WearRegion = Library:Create("TextButton", {
+                BackgroundTransparency = 1;
+                Position = UDim2.fromOffset(0, -6);
+                Size = UDim2.new(1, 0, 1, 12);
+                Text = "";
+                ZIndex = Z + 4;
+                Parent = WearTrack;
+            })
+
+            local Buttons = Library:Create("Frame", {
+                AnchorPoint = Vector2.new(0, 1);
+                BackgroundTransparency = 1;
+                Position = UDim2.fromScale(0, 1);
+                Size = UDim2.new(1, 0, 0, 24);
+                ZIndex = Z + 2;
+                Parent = InfoFrame;
+            })
+
+            local EquipButton = MakeButton(Buttons, "Equip", true, Z + 2, {
+                Size = UDim2.new(0.6, -3, 1, 0);
+            })
+
+            local ResetButton = MakeButton(Buttons, "Stock", false, Z + 2, {
+                Position = UDim2.new(0.6, 3, 0, 0);
+                Size = UDim2.new(0.4, -3, 1, 0);
+            })
+
+            --// Grid \\--
+            local GridHeader = Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Position = UDim2.new(0, 0, 0.46, 4);
+                Size = UDim2.new(1, 0, 0, 20);
+                ZIndex = Z;
+                Parent = Right;
+            })
+
+            local CountLabel = Text({
+                Size = UDim2.new(1, -110, 1, 0);
+                TextSize = 12;
+                TextTransparency = 0.45;
+                ZIndex = Z;
+                Parent = GridHeader;
+            })
+
+            local SortButton = Text({
+                AnchorPoint = Vector2.new(1, 0);
+                Position = UDim2.fromScale(1, 0);
+                Size = UDim2.new(0, 110, 1, 0);
+                TextSize = 12;
+                TextXAlignment = Enum.TextXAlignment.Right;
+                ZIndex = Z;
+                Parent = GridHeader;
+            })
+
+            local SortRegion = Library:Create("TextButton", {
+                BackgroundTransparency = 1;
+                Size = UDim2.fromScale(1, 1);
+                Text = "";
+                ZIndex = Z + 1;
+                Parent = SortButton;
+            })
+
+            local Grid = Library:Create("ScrollingFrame", {
+                AutomaticCanvasSize = Enum.AutomaticSize.Y;
+                BackgroundTransparency = 1;
+                BorderSizePixel = 0;
+                BottomImage = "";
+                TopImage = "";
+                CanvasSize = UDim2.new();
+                Position = UDim2.new(0, 0, 0.46, 28);
+                ScrollBarThickness = 2;
+                ScrollBarImageColor3 = Library.AccentColor;
+                Size = UDim2.new(1, 0, 0.54, -28);
+                ZIndex = Z;
+                Parent = Right;
+            })
+
+            Library:AddToRegistry(Grid, { ScrollBarImageColor3 = "AccentColor"; })
+
+            local GridLayout = Library:Create("UIGridLayout", {
+                CellPadding = UDim2.fromOffset(6, 6);
+                CellSize = UDim2.fromOffset(Info.CardSize, Info.CardSize);
+                SortOrder = Enum.SortOrder.LayoutOrder;
+                Parent = Grid;
+            })
+
+            Library:Create("UIPadding", {
+                PaddingTop = UDim.new(0, 1);
+                PaddingLeft = UDim.new(0, 1);
+                PaddingRight = UDim.new(0, 6);
+                Parent = Grid;
+            })
+
+            local EmptyGrid = Text({
+                Position = UDim2.new(0, 0, 0.46, 40);
+                Size = UDim2.new(1, 0, 0, 16);
+                Text = "Nothing matches";
+                TextSize = 12;
+                TextTransparency = 0.5;
+                TextXAlignment = Enum.TextXAlignment.Center;
+                Visible = false;
+                ZIndex = Z;
+                Parent = Right;
+            })
+
+            local Cell = Info.CardSize
+
+            local function FitGrid()
+                local Width = Grid.AbsoluteSize.X - 8
+                if Width <= 0 then return end
+
+                local Columns = math.max(math.floor((Width + 6) / (Info.CardSize + 6)), 2)
+                Cell = math.floor((Width - 6 * (Columns - 1)) / Columns)
+                GridLayout.CellSize = UDim2.fromOffset(Cell, math.floor(Cell * 0.72) + 36)
+            end
+
+            Grid:GetPropertyChangedSignal("AbsoluteSize"):Connect(FitGrid)
+
+            --// State helpers \\--
+            local CategoryButtons, ItemRows, Cards = {}, {}, {}
+            local PreviewKey = nil
+
+            local function EquippedEntry(Item)
+                return Item and Changer.Value[Item.Name]
+            end
+
+            local function IsEquipped(Item, Skin)
+                local Entry = EquippedEntry(Item)
+                if Skin == nil then return Entry == nil end
+                return Entry ~= nil and Entry.Skin == Skin.Name
+            end
+
+            local function SetWear(Wear)
+                View.Wear = math.clamp(Wear, 0, 1)
+                WearKnob.Position = UDim2.fromScale(View.Wear, 0.5)
+                WearLabel.Text = string.format("Wear  %.3f  ·  %s", View.Wear, WearName(View.Wear))
+            end
+
+            local function RefreshPreviewInfo()
+                local Item, Skin = View.Item, View.Selected
+
+                if not Item then
+                    ItemLabel.Text, SkinLabel.Text, DescLabel.Text = "", "Nothing here yet", ""
+                    RarityChip.Visible, WearFrame.Visible = false, false
+                    EquipButton:SetEnabled(false, "Equip")
+                    ResetButton:SetEnabled(false)
+                    return
+                end
+
+                local Colour = ColourOf(Skin)
+
+                ItemLabel.Text = Item.Name
+                SkinLabel.Text = Skin and Skin.Name or "Stock"
+                DescLabel.Text = (Skin and Skin.Description) or (not Skin and Item.Description) or ""
+
+                RarityChip.Visible = Skin ~= nil and Skin.Rarity ~= nil
+                RarityChip.BackgroundColor3 = Colour
+                RarityLabel.Text = Skin and Skin.Rarity or ""
+                RarityLabel.TextColor3 = Colour
+                StageGlow.BackgroundColor3 = Colour
+
+                WearFrame.Visible = Info.Wear and Skin ~= nil
+
+                local Entry = EquippedEntry(Item)
+
+                if Skin == nil then
+                    EquipButton:SetEnabled(Entry ~= nil, Entry and "Use stock" or "Stock in use")
+                elseif Entry and Entry.Skin == Skin.Name then
+                    local Same = not Info.Wear or math.abs((Entry.Wear or 0) - View.Wear) < 0.0005
+                    EquipButton:SetEnabled(not Same, Same and "Equipped" or "Apply wear")
+                else
+                    EquipButton:SetEnabled(true, "Equip")
+                end
+
+                ResetButton:SetEnabled(Entry ~= nil)
+            end
+
+            local function RefreshPreview()
+                local Item, Skin = View.Item, View.Selected
+                local Key = Item and (Item.Name .. "\0" .. (Skin and Skin.Name or "")) or nil
+
+                -- only reload the model when the selection really changed
+                if Key ~= PreviewKey then
+                    PreviewKey = Key
+
+                    local Source = nil
+                    if Item then
+                        Source = {
+                            Image = Skin and Skin.Image or Item.Image,
+                            Model = Skin and Skin.Model or Item.Model,
+                            ViewAngle = (Skin and Skin.ViewAngle) or Item.ViewAngle,
+                        }
+                    end
+
+                    Big:Set(Source)
+                    StageHint.Visible = Big.Model ~= nil
+                end
+
+                RefreshPreviewInfo()
+            end
+
+            local function Select(Item, Skin)
+                View.Item, View.Selected = Item, Skin
+
+                local Entry = EquippedEntry(Item)
+                if Skin and Entry and Entry.Skin == Skin.Name then
+                    SetWear(Entry.Wear or 0)
+                elseif Skin then
+                    SetWear(tonumber(Skin.Wear) or 0.05)
+                end
+
+                for _, Card in next, Cards do
+                    Card:SetSelected(Card.Item == Item and Card.Skin == Skin)
+                end
+
+                RefreshPreview()
+            end
+
+            --// Categories \\--
+            local function RefreshCategories()
+                for _, Entry in next, CategoryButtons do
+                    local Active = Entry.Category == View.Category and View.Search == ""
+                    local Key = (Active or Entry.Hovering) and "AccentColor" or "FontColor"
+
+                    Library:Animate(Entry.Label, { TextColor3 = Library[Key], TextTransparency = Active and 0 or (Entry.Hovering and 0 or 0.3) })
+                    Library.RegistryMap[Entry.Label].Properties.TextColor3 = Key
+                    Library:Animate(Entry.Underline, { BackgroundTransparency = Active and 0 or 1 })
+                end
+            end
+
+            --// Items \\--
+            local RefreshGrid
+
+            local function RefreshItems()
+                for _, Row in next, ItemRows do
+                    local Item = Row.Item
+                    local Entry = EquippedEntry(Item)
+                    local Skin = Entry and Item.SkinsByName[Entry.Skin]
+                    local Active = Item == View.Item
+
+                    Row.Sub.Text = Skin and Skin.Name or "Stock"
+                    Row.Sub.TextColor3 = Skin and ColourOf(Skin) or Library.FontColor
+                    Row.Sub.TextTransparency = Skin and 0 or 0.55
+                    Row.Dot.Visible = Skin ~= nil
+                    Row.Dot.BackgroundColor3 = ColourOf(Skin)
+
+                    Library:Animate(Row.Stroke, { Color = (Active or Row.Hovering) and Library.AccentColor or Library.OutlineColor })
+                    Library.RegistryMap[Row.Stroke].Properties.Color = Active and "AccentColor" or "OutlineColor"
+                    Library:Animate(Row.Accent, { BackgroundTransparency = Active and 0 or 1 })
+                end
+            end
+
+            local function BuildItems()
+                for _, Row in next, ItemRows do Row.Frame:Destroy() end
+                table.clear(ItemRows)
+
+                if not View.Category then return end
+
+                for Order, Item in next, View.Category.Items do
+                    local Row = { Item = Item, Hovering = false }
+
+                    Row.Frame, Row.Stroke = Box({
+                        LayoutOrder = Order;
+                        Size = UDim2.new(1, 0, 0, 38);
+                        ZIndex = Z;
+                        Parent = ItemList;
+                    })
+
+                    Row.Accent = Library:Create("Frame", {
+                        BackgroundColor3 = Library.AccentColor;
+                        BackgroundTransparency = 1;
+                        BorderSizePixel = 0;
+                        Position = UDim2.fromOffset(0, 8);
+                        Size = UDim2.new(0, 2, 1, -16);
+                        ZIndex = Z + 1;
+                        Parent = Row.Frame;
+                    })
+
+                    Library:AddToRegistry(Row.Accent, { BackgroundColor3 = "AccentColor"; })
+
+                    local Icon = AssetString(Item.Icon or Item.Image)
+                    local TextLeft = 10
+
+                    if Icon then
+                        Library:Create("ImageLabel", {
+                            BackgroundTransparency = 1;
+                            Image = Icon;
+                            Position = UDim2.fromOffset(8, 6);
+                            ScaleType = Enum.ScaleType.Fit;
+                            Size = UDim2.fromOffset(26, 26);
+                            ZIndex = Z + 1;
+                            Parent = Row.Frame;
+                        })
+                        TextLeft = 40
+                    end
+
+                    Text({
+                        Position = UDim2.fromOffset(TextLeft, 5);
+                        Size = UDim2.new(1, -TextLeft - 6, 0, 15);
+                        Text = Item.Name;
+                        TextSize = 13;
+                        ZIndex = Z + 1;
+                        Parent = Row.Frame;
+                    })
+
+                    Row.Dot = Library:Create("Frame", {
+                        BackgroundColor3 = Color3.new(1, 1, 1);
+                        BorderSizePixel = 0;
+                        Position = UDim2.fromOffset(TextLeft, 24);
+                        Size = UDim2.fromOffset(5, 5);
+                        ZIndex = Z + 1;
+                        Parent = Row.Frame;
+                    })
+
+                    Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = Row.Dot; })
+
+                    Row.Sub = Text({
+                        Position = UDim2.fromOffset(TextLeft + 9, 20);
+                        Size = UDim2.new(1, -TextLeft - 15, 0, 13);
+                        TextSize = 11;
+                        ZIndex = Z + 1;
+                        Parent = Row.Frame;
+                    })
+
+                    -- the sub label colour is set by rarity, not the theme
+                    Library.RegistryMap[Row.Sub].Properties.TextColor3 = nil
+
+                    local Region = Library:Create("TextButton", {
+                        BackgroundTransparency = 1;
+                        Size = UDim2.fromScale(1, 1);
+                        Text = "";
+                        ZIndex = Z + 2;
+                        Parent = Row.Frame;
+                    })
+
+                    Region.MouseEnter:Connect(function() Row.Hovering = true RefreshItems() end)
+                    Region.MouseLeave:Connect(function() Row.Hovering = false RefreshItems() end)
+
+                    Region.MouseButton1Click:Connect(function()
+                        if View.Item == Item and View.Search == "" then return end
+
+                        if View.Search ~= "" then
+                            View.Search = ""
+                            SearchBox.Text = ""
+                        end
+
+                        local Entry = EquippedEntry(Item)
+                        View.Item = Item
+                        RefreshGrid()
+                        Select(Item, Entry and Item.SkinsByName[Entry.Skin] or nil)
+                        RefreshItems()
+                        RefreshCategories()
+                    end)
+
+                    table.insert(ItemRows, Row)
+                end
+
+                RefreshItems()
+            end
+
+            --// Cards \\--
+            local function RefreshCards()
+                for _, Card in next, Cards do
+                    Card.Badge.Visible = IsEquipped(Card.Item, Card.Skin) and (Card.Skin ~= nil or View.Search == "")
+                end
+            end
+
+            local LastClick = { Card = nil, Time = 0 }
+
+            local function MakeCard(Item, Skin, Order, ShowItem)
+                local Card = { Item = Item, Skin = Skin, Hovering = false, Selected = false }
+                local Colour = ColourOf(Skin)
+
+                Card.Frame, Card.Stroke = Box({
+                    LayoutOrder = Order;
+                    ZIndex = Z;
+                    Parent = Grid;
+                })
+
+                local Shot = Box({
+                    BackgroundColor3 = Library.BackgroundColor;
+                    ClipsDescendants = true;
+                    Position = UDim2.fromOffset(4, 4);
+                    Size = UDim2.new(1, -8, 1, -40);
+                    ZIndex = Z + 1;
+                    Parent = Card.Frame;
+                }, false, 0.5)
+
+                Library.RegistryMap[Shot].Properties.BackgroundColor3 = "BackgroundColor"
+
+                Library:Create("UIGradient", {
+                    Rotation = 90;
+                    Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(150, 150, 150));
+                    Parent = Shot;
+                })
+
+                Card.Display = MakeDisplay(Shot, Z + 2, 30)
+                Card.Display:Set({
+                    Image = Skin and Skin.Image or Item.Image,
+                    Model = Skin and Skin.Model or Item.Model,
+                    ViewAngle = (Skin and Skin.ViewAngle) or Item.ViewAngle,
+                })
+
+                Text({
+                    Position = UDim2.new(0, 7, 1, -34);
+                    Size = UDim2.new(1, -14, 0, 15);
+                    Text = Skin and Skin.Name or "Stock";
+                    TextSize = 13;
+                    ZIndex = Z + 1;
+                    Parent = Card.Frame;
+                })
+
+                local Sub = Text({
+                    Position = UDim2.new(0, 7, 1, -19);
+                    Size = UDim2.new(1, -14, 0, 13);
+                    Text = ShowItem and Item.Name or (Skin and Skin.Rarity) or "Default";
+                    TextColor3 = Colour;
+                    TextSize = 11;
+                    TextTransparency = Skin and 0 or 0.5;
+                    ZIndex = Z + 1;
+                    Parent = Card.Frame;
+                })
+
+                Library.RegistryMap[Sub].Properties.TextColor3 = nil
+
+                local Strip = Library:Create("Frame", {
+                    AnchorPoint = Vector2.new(0.5, 1);
+                    BackgroundColor3 = Colour;
+                    BackgroundTransparency = Skin and 0 or 0.7;
+                    BorderSizePixel = 0;
+                    Position = UDim2.new(0.5, 0, 1, -1);
+                    Size = UDim2.new(1, -16, 0, 2);
+                    ZIndex = Z + 1;
+                    Parent = Card.Frame;
+                })
+
+                Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = Strip; })
+
+                Card.Badge = Library:Create("Frame", {
+                    BackgroundColor3 = Library.AccentColor;
+                    BorderSizePixel = 0;
+                    Position = UDim2.fromOffset(8, 8);
+                    Size = UDim2.fromOffset(56, 15);
+                    Visible = false;
+                    ZIndex = Z + 3;
+                    Parent = Card.Frame;
+                })
+
+                Library:AddToRegistry(Card.Badge, { BackgroundColor3 = "AccentColor"; })
+                Library:Create("UICorner", { CornerRadius = UDim.new(0, 4); Parent = Card.Badge; })
+
+                Text({
+                    Size = UDim2.fromScale(1, 1);
+                    Text = "Equipped";
+                    TextSize = 10;
+                    TextXAlignment = Enum.TextXAlignment.Center;
+                    ZIndex = Z + 4;
+                    Parent = Card.Badge;
+                })
+
+                local function Paint()
+                    local On = Card.Selected or Card.Hovering
+                    Library:Animate(Card.Stroke, {
+                        Color = On and Library.AccentColor or Library.OutlineColor,
+                        Transparency = (Card.Hovering and not Card.Selected) and 0.45 or 0,
+                    })
+                    Library.RegistryMap[Card.Stroke].Properties.Color = Card.Selected and "AccentColor" or "OutlineColor"
+                end
+
+                function Card:SetSelected(Selected)
+                    Card.Selected = Selected
+                    Paint()
+                end
+
+                local Region = Library:Create("TextButton", {
+                    BackgroundTransparency = 1;
+                    Size = UDim2.fromScale(1, 1);
+                    Text = "";
+                    ZIndex = Z + 5;
+                    Parent = Card.Frame;
+                })
+
+                Region.MouseEnter:Connect(function() Card.Hovering = true Paint() end)
+                Region.MouseLeave:Connect(function() Card.Hovering = false Paint() end)
+
+                -- click previews, double-click equips, right-click equips or removes
+                Region.MouseButton1Click:Connect(function()
+                    local Now = os.clock()
+                    local Double = LastClick.Card == Card and Now - LastClick.Time < 0.35
+                    LastClick.Card, LastClick.Time = Card, Now
+
+                    if View.Item ~= Item then
+                        View.Item = Item
+                        RefreshItems()
+                    end
+
+                    Select(Item, Skin)
+
+                    if Double then
+                        if Skin then
+                            Changer:Equip(Item.Name, Skin.Name, View.Wear)
+                        else
+                            Changer:Unequip(Item.Name)
+                        end
+                    end
+                end)
+
+                Region.MouseButton2Click:Connect(function()
+                    if Skin and not IsEquipped(Item, Skin) then
+                        Changer:Equip(Item.Name, Skin.Name, tonumber(Skin.Wear) or 0.05)
+                    else
+                        Changer:Unequip(Item.Name)
+                    end
+                end)
+
+                Card:SetSelected(View.Item == Item and View.Selected == Skin)
+                table.insert(Cards, Card)
+                return Card
+            end
+
+            local function SortSkins(List)
+                table.sort(List, function(A, B)
+                    if View.Sort == "Rarity" then
+                        local RA = RarityRank[A.Skin.Rarity] or 0
+                        local RB = RarityRank[B.Skin.Rarity] or 0
+                        if RA ~= RB then return RA > RB end
+                    end
+                    return A.Skin.Name < B.Skin.Name
+                end)
+            end
+
+            function RefreshGrid()
+                for _, Card in next, Cards do
+                    Card.Display:Destroy()
+                    Card.Frame:Destroy()
+                end
+                table.clear(Cards)
+
+                SortButton.Text = "Sort: " .. string.lower(View.Sort)
+
+                local Query = string.lower(View.Search)
+                local List = {}
+
+                if Query ~= "" then
+                    -- search runs over every item in every category
+                    for _, Category in next, Categories do
+                        for _, Item in next, Category.Items do
+                            local ItemHit = string.find(string.lower(Item.Name), Query, 1, true) ~= nil
+
+                            for _, Skin in next, Item.Skins do
+                                if ItemHit or string.find(string.lower(Skin.Name), Query, 1, true) then
+                                    table.insert(List, { Item = Item, Skin = Skin })
+                                end
+                            end
+                        end
+                    end
+
+                    SortSkins(List)
+                    CountLabel.Text = #List .. " result" .. (#List == 1 and "" or "s") .. " for \"" .. View.Search .. "\""
+                elseif View.Item then
+                    for _, Skin in next, View.Item.Skins do
+                        table.insert(List, { Item = View.Item, Skin = Skin })
+                    end
+
+                    SortSkins(List)
+                    CountLabel.Text = View.Item.Name .. "  ·  " .. #List .. " skin" .. (#List == 1 and "" or "s")
+
+                    MakeCard(View.Item, nil, 0, false)
+                else
+                    CountLabel.Text = ""
+                end
+
+                for Order, Entry in next, List do
+                    MakeCard(Entry.Item, Entry.Skin, Order, Query ~= "")
+                end
+
+                EmptyGrid.Visible = #Cards == 0 and Query ~= ""
+                Grid.CanvasPosition = Vector2.zero
+                RefreshCards()
+            end
+
+            local function BuildCategories()
+                for _, Entry in next, CategoryButtons do Entry.Frame:Destroy() end
+                table.clear(CategoryButtons)
+
+                for Order, Category in next, Categories do
+                    local Entry = { Category = Category, Hovering = false }
+
+                    local Width = Library:GetTextBounds(Category.Name, Library.Font, 14) + 4
+
+                    Entry.Frame = Library:Create("Frame", {
+                        BackgroundTransparency = 1;
+                        LayoutOrder = Order;
+                        Size = UDim2.new(0, Width, 1, 0);
+                        ZIndex = Z;
+                        Parent = Tabs;
+                    })
+
+                    Entry.Label = Text({
+                        Size = UDim2.new(1, 0, 1, -3);
+                        Text = Category.Name;
+                        TextSize = 14;
+                        TextTruncate = Enum.TextTruncate.None;
+                        TextXAlignment = Enum.TextXAlignment.Center;
+                        ZIndex = Z;
+                        Parent = Entry.Frame;
+                    })
+
+                    Entry.Underline = Library:Create("Frame", {
+                        AnchorPoint = Vector2.new(0, 1);
+                        BackgroundColor3 = Library.AccentColor;
+                        BackgroundTransparency = 1;
+                        BorderSizePixel = 0;
+                        Position = UDim2.fromScale(0, 1);
+                        Size = UDim2.new(1, 0, 0, 2);
+                        ZIndex = Z;
+                        Parent = Entry.Frame;
+                    })
+
+                    Library:AddToRegistry(Entry.Underline, { BackgroundColor3 = "AccentColor"; })
+
+                    local Region = Library:Create("TextButton", {
+                        BackgroundTransparency = 1;
+                        Size = UDim2.fromScale(1, 1);
+                        Text = "";
+                        ZIndex = Z + 1;
+                        Parent = Entry.Frame;
+                    })
+
+                    Region.MouseEnter:Connect(function() Entry.Hovering = true RefreshCategories() end)
+                    Region.MouseLeave:Connect(function() Entry.Hovering = false RefreshCategories() end)
+
+                    Region.MouseButton1Click:Connect(function()
+                        View:SetCategory(Category)
+                    end)
+
+                    table.insert(CategoryButtons, Entry)
+                end
+
+                RefreshCategories()
+            end
+
+            function View:SetCategory(Category)
+                View.Category = Category
+                View.Search = ""
+                SearchBox.Text = ""
+
+                local First = Category and Category.Items[1]
+                local Entry = EquippedEntry(First)
+
+                View.Item = First
+                BuildItems()
+                RefreshGrid()
+                Select(First, Entry and First.SkinsByName[Entry.Skin] or nil)
+                RefreshCategories()
+                ItemList.CanvasPosition = Vector2.zero
+            end
+
+            function View:RefreshEquipped()
+                RefreshItems()
+                RefreshCards()
+                RefreshPreviewInfo()
+            end
+
+            function View:Rebuild()
+                PreviewKey = nil
+                BuildCategories()
+                View:SetCategory(Categories[1])
+            end
+
+            --// Input: search, sort, wear, equip \\--
+            SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
+                if SearchBox.Text == View.Search then return end
+                View.Search = SearchBox.Text
+                RefreshGrid()
+                RefreshCategories()
+            end)
+
+            SearchBox.Focused:Connect(function()
+                Library:Animate(SearchFrame:FindFirstChildOfClass("UIStroke"), { Color = Library.AccentColor })
+            end)
+
+            SearchBox.FocusLost:Connect(function()
+                Library:Animate(SearchFrame:FindFirstChildOfClass("UIStroke"), { Color = Library.OutlineColor })
+            end)
+
+            SortRegion.MouseButton1Click:Connect(function()
+                View.Sort = View.Sort == "Rarity" and "Name" or "Rarity"
+                RefreshGrid()
+            end)
+
+            local WearDragging = false
+
+            local function WearFromMouse()
+                local X = (Mouse.X - WearTrack.AbsolutePosition.X) / math.max(WearTrack.AbsoluteSize.X, 1)
+                SetWear(math.floor(math.clamp(X, 0, 1) * 1000 + 0.5) / 1000)
+                RefreshPreviewInfo()
+            end
+
+            WearRegion.InputBegan:Connect(function(Input)
+                if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+                WearDragging = true
+                WearFromMouse()
+            end)
+
+            EquipButton.Region.MouseButton1Click:Connect(function()
+                if not EquipButton.Enabled or not View.Item then return end
+
+                if View.Selected then
+                    Changer:Equip(View.Item.Name, View.Selected.Name, View.Wear)
+                else
+                    Changer:Unequip(View.Item.Name)
+                end
+            end)
+
+            ResetButton.Region.MouseButton1Click:Connect(function()
+                if not ResetButton.Enabled or not View.Item then return end
+                Changer:Unequip(View.Item.Name)
+                Select(View.Item, nil)
+            end)
+
+            --// Stage: drag to turn, scroll to zoom, double-click to reset \\--
+            local StageRegion = Library:Create("TextButton", {
+                BackgroundTransparency = 1;
+                Size = UDim2.fromScale(1, 1);
+                Text = "";
+                ZIndex = Z + 4;
+                Parent = Stage;
+            })
+
+            local TurnX, LastStageClick = 0, 0
+
+            StageRegion.InputBegan:Connect(function(Input)
+                if Input.UserInputType ~= Enum.UserInputType.MouseButton1 or not Big.Model then return end
+
+                local Now = os.clock()
+                if Now - LastStageClick < 0.3 then
+                    Big.Yaw, Big.Zoom = 0, 1
+                    Big:Fit()
+                    LastStageClick = 0
+                    return
+                end
+
+                LastStageClick = Now
+                View.Dragging = true
+                TurnX = Mouse.X
+            end)
+
+            StageRegion.InputChanged:Connect(function(Input)
+                if Input.UserInputType ~= Enum.UserInputType.MouseWheel or not Big.Model then return end
+
+                Big.Zoom = math.clamp(Big.Zoom + (Input.Position.Z > 0 and 0.12 or -0.12), 0.6, 2.5)
+                Big:Fit()
+            end)
+
+            Library:GiveSignal(InputService.InputChanged:Connect(function(Input)
+                if Input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+
+                if View.Dragging then
+                    local Delta = Mouse.X - TurnX
+                    TurnX = Mouse.X
+
+                    if Delta ~= 0 then
+                        Big.Yaw = Big.Yaw - math.rad(Delta * 0.8)
+                        Big:Fit()
+                    end
+                elseif WearDragging then
+                    WearFromMouse()
+                end
+            end))
+
+            Library:GiveSignal(InputService.InputEnded:Connect(function(Input)
+                if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+
+                View.Dragging = false
+
+                if WearDragging then
+                    WearDragging = false
+
+                    -- changing the wear of the equipped skin applies on release
+                    local Entry = EquippedEntry(View.Item)
+                    if View.Selected and Entry and Entry.Skin == View.Selected.Name then
+                        Changer:Equip(View.Item.Name, View.Selected.Name, View.Wear)
+                    end
+                end
+            end))
+
+            -- slow turn while nobody is dragging; skipped when the view is hidden
+            function View:Spin(Delta)
+                if not Info.AutoSpin or View.Dragging or not Big.Model then return end
+                if not IsShown(Root) then return end
+
+                Big.Yaw = Big.Yaw + Delta * 0.5
+                Big:Fit()
+            end
+
+            View:Rebuild()
+            FitGrid()
+
+            table.insert(Changer.Views, View)
+            return View
+        end
+
+        -- one render connection per changer, for every view it has
+        local LastSpin = 0
+        Library:GiveSignal(RunService.RenderStepped:Connect(function(Delta)
+            if #Changer.Views == 0 or Library.Unloaded then return end
+
+            -- 30 updates a second is plenty for a slow turn
+            LastSpin = LastSpin + Delta
+            if LastSpin < 1 / 30 then return end
+
+            for _, View in next, Changer.Views do
+                View:Spin(LastSpin)
+            end
+
+            LastSpin = 0
+        end))
+
+        -- Puts a view inside any frame you made yourself.
+        function Changer:Mount(Parent, ZIndex)
+            return CreateView(Parent, ZIndex or 3)
+        end
+
+        --// As its own panel, opened from the quick bar \\--
+        function Changer:AttachToQuickBar(PanelInfo)
+            if Changer.Panel then return Changer.Panel end
+
+            PanelInfo = Library:Validate(PanelInfo or {}, {
+                Title = Info.Title,
+                Button = Info.Title,
+                Size = Vector2.new(640, 440),
+                Open = false,
+            })
+
+            local Panel = { Open = false }
+
+            local Outer = Library:Create("Frame", {
+                BackgroundColor3 = Library.MainColor;
+                BorderSizePixel = 0;
+                Position = UDim2.new(0.5, -PanelInfo.Size.X / 2, 0.5, -PanelInfo.Size.Y / 2);
+                Size = UDim2.fromOffset(PanelInfo.Size.X, PanelInfo.Size.Y);
+                Visible = false;
+                ZIndex = 150;
+                Parent = ScreenGui;
+            })
+
+            Library:AddToRegistry(Outer, { BackgroundColor3 = "MainColor"; })
+            Library:RegisterStroke(Outer, "AccentColor")
+            Library:RegisterCorner(Outer, 1)
+
+            local Title = Text({
+                Position = UDim2.fromOffset(12, 0);
+                Size = UDim2.new(1, -50, 0, 30);
+                Text = PanelInfo.Title;
+                TextSize = 15;
+                ZIndex = 151;
+                Parent = Outer;
+            })
+
+            local Close = Text({
+                AnchorPoint = Vector2.new(1, 0);
+                Position = UDim2.new(1, -6, 0, 0);
+                Size = UDim2.fromOffset(26, 30);
+                Text = "×";
+                TextSize = 18;
+                TextTransparency = 0.4;
+                TextXAlignment = Enum.TextXAlignment.Center;
+                ZIndex = 152;
+                Parent = Outer;
+            })
+
+            local CloseRegion = Library:Create("TextButton", {
+                BackgroundTransparency = 1;
+                Size = UDim2.fromScale(1, 1);
+                Text = "";
+                ZIndex = 153;
+                Parent = Close;
+            })
+
+            CloseRegion.MouseEnter:Connect(function() Library:Animate(Close, { TextTransparency = 0 }) end)
+            CloseRegion.MouseLeave:Connect(function() Library:Animate(Close, { TextTransparency = 0.4 }) end)
+
+            local TitleLine = Library:Create("Frame", {
+                BackgroundColor3 = Library.OutlineColor;
+                BorderSizePixel = 0;
+                Position = UDim2.fromOffset(0, 30);
+                Size = UDim2.new(1, 0, 0, 1);
+                ZIndex = 151;
+                Parent = Outer;
+            })
+
+            Library:AddToRegistry(TitleLine, { BackgroundColor3 = "OutlineColor"; })
+
+            local Body = Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Position = UDim2.fromOffset(10, 40);
+                Size = UDim2.new(1, -20, 1, -50);
+                ZIndex = 151;
+                Parent = Outer;
+            })
+
+            Library:MakeDraggable(Outer, 30)
+            Library:MakeResizable(Outer, Vector2.new(520, 360))
+
+            Panel.Frame = Outer
+            Panel.View = CreateView(Body, 152)
+
+            -- only usable while the menu is open (that is when the mouse is free)
+            local function Update()
+                Outer.Visible = Panel.Open and Library.Toggled
+                if Library.RefreshQuickBar then Library.RefreshQuickBar() end
+            end
+
+            function Panel:SetOpen(Open)
+                Panel.Open = Open and true or false
+                Update()
+            end
+
+            function Changer:SetPanelOpen(Open) Panel:SetOpen(Open) end
+            function Changer:TogglePanel() Panel:SetOpen(not Panel.Open) end
+
+            CloseRegion.MouseButton1Click:Connect(function() Panel:SetOpen(false) end)
+
+            table.insert(Library.MenuToggleCallbacks, Update)
+
+            if Library.AddQuickBarButton then
+                Library.AddQuickBarButton(PanelInfo.Button, function() return Panel.Open end, function()
+                    Panel:SetOpen(not Panel.Open)
+                end)
+            end
+
+            Panel:SetOpen(PanelInfo.Open)
+            Changer.Panel = Panel
+            return Panel
+        end
+
+        Changer:SetValue(Info.Default)
+        Options[Idx] = Changer
+
+        return Changer
     end
 end
 
@@ -10328,6 +12055,30 @@ end
         --// Sub tabs: a row of sections across the top of the tab, each with its
         --// own left and right column. Use these instead of groupboxes directly
         --// on the tab; a tab uses one or the other, not both.
+        -- Fills the whole tab with a skin changer instead of groupboxes.
+        -- Pass a changer from Library:CreateSkinChanger, or an index and info.
+        function Tab:AddSkinChanger(Changer, Info)
+            if typeof(Changer) == "string" then
+                Changer = Library:CreateSkinChanger(Changer, Info)
+            end
+
+            LeftSide.Visible = false
+            RightSide.Visible = false
+
+            local Holder = Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Position = UDim2.new(0, 8, 0, 8);
+                Size = UDim2.new(1, -16, 1, -16);
+                ZIndex = 3;
+                Parent = TabFrame;
+            })
+
+            Tab.SkinChanger = Changer
+            Changer:Mount(Holder, 3)
+
+            return Changer
+        end
+
         function Tab:AddSubTabs(Info)
             Info = Library:Validate(Info or {}, { Height = 28, Padding = 2 })
 
@@ -10562,6 +12313,27 @@ end
 
                 function SubTab:GetSides()
                     return { ["Left"] = PageLeft, ["Right"] = PageRight }
+                end
+
+                -- the whole section becomes a skin changer
+                function SubTab:AddSkinChanger(Changer, Info)
+                    if typeof(Changer) == "string" then
+                        Changer = Library:CreateSkinChanger(Changer, Info)
+                    end
+
+                    PageLeft.Visible = false
+                    PageRight.Visible = false
+
+                    local Holder = Library:Create("Frame", {
+                        BackgroundTransparency = 1;
+                        Position = UDim2.new(0, 8, 0, 0);
+                        Size = UDim2.new(1, -16, 1, -4);
+                        ZIndex = 3;
+                        Parent = Page;
+                    })
+
+                    Changer:Mount(Holder, 3)
+                    return Changer
                 end
 
                 function SubTab:AddLeftGroupbox(BoxName, Options)
@@ -11361,6 +13133,10 @@ end
         Library.Toggled = Toggled
 
         Library:SetBlur(Toggled)
+
+        for _, Callback in next, Library.MenuToggleCallbacks do
+            Library:SafeCallback(Callback, Toggled)
+        end
 
         if WindowInfo.QuickBar then
             Library:SetQuickBarVisibility(Toggled)
