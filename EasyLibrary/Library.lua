@@ -3834,6 +3834,7 @@ do
                             Library:UpdateDependencyGroupboxes()
                             Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
                             Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
+                            Library:PlaySound("Click")
 
                             Library:AttemptSave()
                         end
@@ -4026,6 +4027,8 @@ do
             end
 
             if (Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame()) or Input.UserInputType == Enum.UserInputType.Touch then
+                Library:PlaySound("Click")
+
                 if ListOuter.Visible then
                     Dropdown:CloseDropdown()
                 else
@@ -4419,12 +4422,14 @@ do
                     task.defer(rawset, Button, "Locked", false)
 
                     if clicked then
+                        Library:PlaySound("Click")
                         Library:SafeCallback(Button.Func)
                     end
 
                     return
                 end
 
+                Library:PlaySound("Click")
                 Library:SafeCallback(Button.Func)
             end)
         end
@@ -5050,6 +5055,7 @@ do
                 end
 
                 Toggle:SetValue(not Toggle.Value) -- Why was it not like this from the start?
+                Library:PlaySound("Toggle")
                 Library:AttemptSave()
             end
         end)
@@ -5935,6 +5941,7 @@ do
                             Library:UpdateDependencyGroupboxes()
                             Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
                             Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
+                            Library:PlaySound("Click")
 
                             Library:AttemptSave()
                         end
@@ -6127,6 +6134,8 @@ do
             end
 
             if (Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame()) or Input.UserInputType == Enum.UserInputType.Touch then
+                Library:PlaySound("Click")
+
                 if ListOuter.Visible then
                     Dropdown:CloseDropdown()
                 else
@@ -8485,7 +8494,17 @@ do
                 local Elem = Dependency[1]
                 local Value = Dependency[2]
 
-                if if Elem.Multi then not table.find(Elem:GetActiveValues(), Value) else Elem.Value ~= Value then
+                -- a function value is a test: { Options.Season, function(V) return V ~= "Off" end }
+                local Shown
+                if typeof(Value) == "function" then
+                    Shown = Value(Elem.Value) and true or false
+                elseif Elem.Multi then
+                    Shown = table.find(Elem:GetActiveValues(), Value) ~= nil
+                else
+                    Shown = Elem.Value == Value
+                end
+
+                if not Shown then
                     Holder.Visible = false
                     Depbox:Resize()
                     return
@@ -11403,6 +11422,604 @@ do
     end
 end
 
+--// Repo assets by path (cursors, seasonal art, sounds) \\--
+do
+    local AssetCache, AssetPending = {}, {}
+
+    -- RelPath is relative to assets/, e.g. "cursors/arrow.png". Yields while it
+    -- downloads; returns a content id or nil. Quiet skips the warning.
+    function Library:GetAsset(RelPath, Quiet)
+        if AssetCache[RelPath] ~= nil then return AssetCache[RelPath] or nil end
+
+        if AssetPending[RelPath] then
+            while AssetPending[RelPath] do task.wait() end
+            return AssetCache[RelPath] or nil
+        end
+
+        if not (writefile and isfile and makefolder and isfolder and getcustomasset) then
+            AssetCache[RelPath] = false
+            return nil
+        end
+
+        AssetPending[RelPath] = true
+
+        local Ok, Result = pcall(function()
+            local Path = (Library.Folder or "EasyLibrary") .. "/assets"
+            local Parts = string.split(RelPath, "/")
+
+            if not isfolder(Library.Folder or "EasyLibrary") then makefolder(Library.Folder or "EasyLibrary") end
+            if not isfolder(Path) then makefolder(Path) end
+
+            for Index = 1, #Parts - 1 do
+                Path = Path .. "/" .. Parts[Index]
+                if not isfolder(Path) then makefolder(Path) end
+            end
+
+            Path = Path .. "/" .. Parts[#Parts]
+
+            if not isfile(Path) then
+                local Data = game:HttpGet(Library.AssetBase .. RelPath)
+                assert(typeof(Data) == "string" and #Data > 100 and not string.find(Data, "^404"), "not found")
+                writefile(Path, Data)
+            end
+
+            return getcustomasset(Path)
+        end)
+
+        AssetPending[RelPath] = nil
+        AssetCache[RelPath] = Ok and Result or false
+
+        if not Ok and not Quiet then
+            warn("[EasyLibrary] asset " .. RelPath .. ": " .. tostring(Result))
+        end
+
+        return Ok and Result or nil
+    end
+end
+
+--// Sounds: menu clicks, toggles, tabs, notifications \\--
+-- Files live in assets/sounds/<pack>/, named after Library.SoundFiles.
+-- A missing file just stays silent.
+do
+    Library.SoundsEnabled = true
+    Library.SoundVolume = 0.5
+    Library.SoundPack = "default"
+    Library.SoundPacks = { "default" }    -- add the folder names you put in assets/sounds
+    Library.SoundFiles = {
+        Click = "click.mp3",      -- buttons, dropdowns, skin cards
+        Toggle = "toggle.mp3",    -- toggles
+        Tab = "tab.mp3",          -- tabs and sub tabs
+        Notify = "notify.mp3",    -- notifications
+        Open = "open.mp3",        -- menu opened
+    }
+
+    local Overrides = {}      -- event -> id / url / file name
+    local Players = {}        -- event -> Sound
+    local LastPlayed = {}
+
+    -- Source: "rbxassetid://123", a url, or a file name inside the current pack.
+    -- nil puts the pack's own file back.
+    function Library:SetSound(Event, Source)
+        Overrides[Event] = Source
+    end
+
+    function Library:SetSoundsEnabled(Enabled)
+        Library.SoundsEnabled = Enabled ~= false
+    end
+
+    function Library:SetSoundVolume(Volume)
+        Library.SoundVolume = math.clamp(tonumber(Volume) or 0.5, 0, 1)
+    end
+
+    function Library:SetSoundPack(Pack)
+        Library.SoundPack = tostring(Pack or "default")
+    end
+
+    local function Resolve(Event)
+        local Source = Overrides[Event] or Library.SoundFiles[Event]
+        if typeof(Source) ~= "string" or Source == "" then return nil end
+
+        if string.find(Source, "://", 1, true) then return Source end
+        if string.match(Source, "^%d+$") then return "rbxassetid://" .. Source end
+
+        return Library:GetAsset("sounds/" .. Library.SoundPack .. "/" .. Source, true)
+    end
+
+    function Library:PlaySound(Event)
+        if not Library.SoundsEnabled or Library.Unloaded then return end
+
+        -- a burst of the same sound in one moment plays once
+        local Now = os.clock()
+        if LastPlayed[Event] and Now - LastPlayed[Event] < 0.05 then return end
+        LastPlayed[Event] = Now
+
+        task.spawn(function()
+            local Id = Resolve(Event)
+            if not Id then return end
+
+            local Sound = Players[Event]
+
+            if not Sound or not Sound.Parent then
+                Sound = Instance.new("Sound")
+                Sound.Name = "EasyLibrary" .. Event
+                Sound.Parent = ScreenGui
+                Players[Event] = Sound
+            end
+
+            if Sound.SoundId ~= Id then Sound.SoundId = Id end
+            Sound.Volume = Library.SoundVolume
+            Sound.TimePosition = 0
+            Sound:Play()
+        end)
+    end
+
+    -- fetch the current pack in the background
+    function Library:PreloadSounds()
+        for Event in next, Library.SoundFiles do
+            task.spawn(Resolve, Event)
+        end
+    end
+end
+
+--// Cursor: drawn as an image while the menu is open \\--
+do
+    Library.CursorStyle = "Arrow"
+    Library.CursorColor = nil        -- nil follows the accent colour
+    Library.CursorSize = 1
+
+    -- File in assets/cursors, size in pixels, and the hot spot (0..1 of the image)
+    local Styles = {
+        Arrow     = { File = "arrow",     Size = 22, Hot = Vector2.new(6 / 64, 5 / 64) },
+        Triangle  = { File = "triangle",  Size = 20, Hot = Vector2.new(6 / 64, 6 / 64) },
+        Dot       = { File = "dot",       Size = 14, Hot = Vector2.new(0.5, 0.5) },
+        Ring      = { File = "ring",      Size = 26, Hot = Vector2.new(0.5, 0.5) },
+        Crosshair = { File = "crosshair", Size = 28, Hot = Vector2.new(0.5, 0.5) },
+        Plus      = { File = "plus",      Size = 22, Hot = Vector2.new(0.5, 0.5) },
+    }
+
+    Library.CursorStyles = { "Arrow", "Triangle", "Dot", "Ring", "Crosshair", "Plus" }
+
+    local CursorImage = Library:Create("ImageLabel", {
+        BackgroundTransparency = 1;
+        Image = "";
+        Visible = false;
+        ZIndex = 100000;
+        Parent = ScreenGui;
+    })
+
+    local Binding = "EasyLibraryCursor" .. string.sub(tostring({}), 10)
+    local Bound = false
+    local OldIcon = nil
+    local Loaded = nil
+
+    local function LoadStyle()
+        local Style = Styles[Library.CursorStyle] or Styles.Arrow
+        local Want = Style.File
+        Loaded = nil
+
+        task.spawn(function()
+            local Id = Library:GetAsset("cursors/" .. Want .. ".png")
+            if Id and (Styles[Library.CursorStyle] or Styles.Arrow).File == Want then
+                CursorImage.Image = Id
+                Loaded = Want
+            end
+        end)
+    end
+
+    function Library:SetCursorStyle(Style)
+        Library.CursorStyle = Styles[Style] and Style or "Arrow"
+        LoadStyle()
+    end
+
+    function Library:SetCursorColor(Colour)
+        Library.CursorColor = typeof(Colour) == "Color3" and Colour or nil
+    end
+
+    function Library:SetCursorSize(Size)
+        Library.CursorSize = math.clamp(tonumber(Size) or 1, 0.5, 2)
+    end
+
+    -- ShowCustomCursor = false uses the normal mouse instead
+    function Library:SetCustomCursor(Enabled)
+        Library.ShowCustomCursor = Enabled ~= false
+    end
+
+    local function Stop()
+        if not Bound then return end
+        Bound = false
+
+        CursorImage.Visible = false
+        pcall(function() RunService:UnbindFromRenderStep(Binding) end)
+
+        if OldIcon ~= nil then
+            InputService.MouseIconEnabled = OldIcon
+            OldIcon = nil
+        end
+    end
+
+    function Library:StartCursor()
+        if Bound then return end
+        Bound = true
+
+        if not Loaded then LoadStyle() end
+        OldIcon = InputService.MouseIconEnabled
+
+        RunService:BindToRenderStep(Binding, Enum.RenderPriority.Camera.Value - 1, function()
+            if not Library.Toggled or Library.Unloaded or not ScreenGui.Parent then
+                Stop()
+                return
+            end
+
+            -- no image yet (or no custom cursor): leave the normal mouse on
+            local Show = Library.ShowCustomCursor and Loaded ~= nil
+            InputService.MouseIconEnabled = not Show
+            CursorImage.Visible = Show
+
+            if Show then
+                local Style = Styles[Library.CursorStyle] or Styles.Arrow
+                local Size = math.floor(Style.Size * Library.CursorSize + 0.5)
+
+                CursorImage.AnchorPoint = Style.Hot
+                CursorImage.Size = UDim2.fromOffset(Size, Size)
+                CursorImage.Position = UDim2.fromOffset(Mouse.X, Mouse.Y)
+                CursorImage.ImageColor3 = Library.CursorColor or Library.AccentColor
+            end
+        end)
+    end
+
+    LoadStyle()
+end
+
+--// Seasons: winter and halloween looks for the menu \\--
+do
+    Library.Season = nil              -- "Winter", "Halloween" or nil
+    Library.SeasonEffects = true      -- snow, leaves, bats, decorations
+    Library.SeasonColors = true       -- the season's own colours
+
+    local Palettes = {
+        Winter = {
+            FontColor = Color3.fromRGB(222, 233, 243),
+            MainColor = Color3.fromRGB(24, 31, 41),
+            AccentColor = Color3.fromRGB(160, 214, 255),
+            BackgroundColor = Color3.fromRGB(17, 23, 31),
+            OutlineColor = Color3.fromRGB(43, 56, 72),
+        },
+        Halloween = {
+            FontColor = Color3.fromRGB(232, 222, 205),
+            MainColor = Color3.fromRGB(29, 22, 31),
+            AccentColor = Color3.fromRGB(255, 122, 26),
+            BackgroundColor = Color3.fromRGB(20, 15, 22),
+            OutlineColor = Color3.fromRGB(58, 42, 61),
+        },
+    }
+
+    Library.SeasonPalettes = Palettes
+    local ColorKeys = { "FontColor", "MainColor", "AccentColor", "BackgroundColor", "OutlineColor" }
+    local Saved = nil
+
+    local function ApplyColors()
+        local Palette = Library.SeasonColors and Palettes[Library.Season]
+
+        if Palette then
+            if not Saved then
+                Saved = {}
+                for _, Key in next, ColorKeys do Saved[Key] = Library[Key] end
+            end
+
+            for _, Key in next, ColorKeys do Library[Key] = Palette[Key] end
+        elseif Saved then
+            for _, Key in next, ColorKeys do Library[Key] = Saved[Key] end
+            Saved = nil
+        else
+            return
+        end
+
+        Library.AccentColorDark = Library:GetDarkerColor(Library.AccentColor)
+        Library:UpdateColorsUsingRegistry()
+    end
+
+    --// Decorations \\--
+    local Decor = nil          -- everything for the current season
+    local Connection = nil
+
+    local function Clear()
+        if Connection then
+            Connection:Disconnect()
+            Connection = nil
+        end
+
+        if Decor then
+            for _, Instance in next, Decor.Instances do
+                pcall(function() Instance:Destroy() end)
+            end
+            Decor = nil
+        end
+    end
+
+    local function Image(Props, Asset)
+        local Label = Library:Create("ImageLabel", {
+            BackgroundTransparency = 1;
+            Image = "";
+            ScaleType = Enum.ScaleType.Fit;
+        })
+
+        Library:Create(Label, Props)
+
+        task.spawn(function()
+            local Id = Library:GetAsset("seasonal/" .. Asset .. ".png")
+            if Id and Label.Parent then Label.Image = Id end
+        end)
+
+        return Label
+    end
+
+    local function Build(Window)
+        Clear()
+
+        local Season = Library.Season
+        if not Season or not Library.SeasonEffects or not Window then return end
+
+        Decor = { Instances = {}, Particles = {}, Lights = {}, Flyers = {} }
+
+        local Layer = Library:Create("Frame", {
+            BackgroundTransparency = 1;
+            ClipsDescendants = true;
+            Name = "SeasonLayer";
+            Size = UDim2.fromScale(1, 1);
+            ZIndex = 60;
+            Parent = Window;
+        })
+
+        table.insert(Decor.Instances, Layer)
+
+        local Random = Random.new()
+
+        -- falling things: snow in winter, leaves in autumn
+        local Count = Season == "Winter" and 30 or 14
+        local Asset = Season == "Winter" and "snowflake" or "leaf"
+        local LeafColours = { Color3.fromRGB(230, 120, 30), Color3.fromRGB(190, 70, 30), Color3.fromRGB(240, 170, 50), Color3.fromRGB(150, 60, 40) }
+
+        for _ = 1, Count do
+            local Size = Season == "Winter" and Random:NextNumber(5, 11) or Random:NextNumber(10, 16)
+
+            local Particle = {
+                X = Random:NextNumber(0, 1),
+                Y = Random:NextNumber(-0.1, 1),
+                Speed = Season == "Winter" and Random:NextNumber(18, 45) or Random:NextNumber(25, 50),
+                Sway = Random:NextNumber(6, 18),
+                Phase = Random:NextNumber(0, math.pi * 2),
+                Spin = Random:NextNumber(-90, 90),
+                Size = Size,
+            }
+
+            Particle.Image = Image({
+                AnchorPoint = Vector2.new(0.5, 0.5);
+                ImageColor3 = Season == "Winter" and Color3.new(1, 1, 1) or LeafColours[Random:NextInteger(1, #LeafColours)];
+                ImageTransparency = Season == "Winter" and Random:NextNumber(0.25, 0.65) or Random:NextNumber(0.2, 0.45);
+                Size = UDim2.fromOffset(Size, Size);
+                ZIndex = 60;
+                Parent = Layer;
+            }, Asset)
+
+            table.insert(Decor.Particles, Particle)
+        end
+
+        if Season == "Winter" then
+            -- snow piled on the top edge
+            local Cap = Image({
+                Position = UDim2.new(0, 0, 0, -7);
+                ScaleType = Enum.ScaleType.Tile;
+                Size = UDim2.new(1, 0, 0, 16);
+                TileSize = UDim2.fromOffset(128, 16);
+                ZIndex = 62;
+                Parent = Window;
+            }, "snowcap")
+
+            table.insert(Decor.Instances, Cap)
+
+            -- fairy lights along the bottom edge
+            local LightColours = {
+                Color3.fromRGB(255, 80, 80), Color3.fromRGB(90, 220, 120),
+                Color3.fromRGB(255, 205, 80), Color3.fromRGB(110, 170, 255),
+            }
+
+            local Strand = Library:Create("Frame", {
+                BackgroundTransparency = 1;
+                Position = UDim2.new(0, 0, 1, -1);
+                Size = UDim2.new(1, 0, 0, 8);
+                ZIndex = 62;
+                Parent = Window;
+            })
+
+            table.insert(Decor.Instances, Strand)
+
+            local function Lay()
+                for _, Light in next, Decor.Lights do Light.Frame:Destroy() end
+                table.clear(Decor.Lights)
+
+                local Width = Strand.AbsoluteSize.X
+                local Step = 26
+
+                for Index = 0, math.floor(Width / Step) do
+                    local Bulb = Library:Create("Frame", {
+                        AnchorPoint = Vector2.new(0.5, 0.5);
+                        BackgroundColor3 = LightColours[Index % #LightColours + 1];
+                        BorderSizePixel = 0;
+                        Position = UDim2.fromOffset(Index * Step + 10, 2);
+                        Size = UDim2.fromOffset(6, 6);
+                        ZIndex = 62;
+                        Parent = Strand;
+                    })
+
+                    Library:Create("UICorner", { CornerRadius = UDim.new(1, 0); Parent = Bulb; })
+
+                    table.insert(Decor.Lights, { Frame = Bulb, Phase = Index * 0.9 })
+                end
+            end
+
+            Lay()
+            Strand:GetPropertyChangedSignal("AbsoluteSize"):Connect(Lay)
+        else
+            -- cobwebs in two corners, a pumpkin on the edge
+            table.insert(Decor.Instances, Image({
+                ImageTransparency = 0.55;
+                Size = UDim2.fromOffset(70, 70);
+                ZIndex = 61;
+                Parent = Layer;
+            }, "cobweb"))
+
+            table.insert(Decor.Instances, Image({
+                AnchorPoint = Vector2.new(1, 1);
+                ImageTransparency = 0.6;
+                Position = UDim2.fromScale(1, 1);
+                Rotation = 180;
+                Size = UDim2.fromOffset(60, 60);
+                ZIndex = 61;
+                Parent = Layer;
+            }, "cobweb"))
+
+            table.insert(Decor.Instances, Image({
+                AnchorPoint = Vector2.new(0.5, 1);
+                Position = UDim2.new(0, 22, 1, 6);
+                Size = UDim2.fromOffset(30, 30);
+                ZIndex = 62;
+                Parent = Window;
+            }, "pumpkin"))
+
+            -- a few bats crossing now and then, one ghost drifting up
+            for Index = 1, 3 do
+                local Bat = {
+                    Kind = "Bat",
+                    T = -Index * 4.5,
+                    Duration = Random:NextNumber(5, 8),
+                    Height = Random:NextNumber(0.15, 0.7),
+                    Image = Image({
+                        AnchorPoint = Vector2.new(0.5, 0.5);
+                        ImageColor3 = Color3.fromRGB(150, 100, 210);
+                        ImageTransparency = 0.25;
+                        Size = UDim2.fromOffset(26, 20);
+                        Visible = false;
+                        ZIndex = 61;
+                        Parent = Layer;
+                    }, "bat"),
+                }
+
+                table.insert(Decor.Flyers, Bat)
+            end
+
+            table.insert(Decor.Flyers, {
+                Kind = "Ghost",
+                T = -2,
+                Duration = 11,
+                Height = Random:NextNumber(0.2, 0.8),
+                Image = Image({
+                    AnchorPoint = Vector2.new(0.5, 0.5);
+                    ImageTransparency = 0.8;
+                    Size = UDim2.fromOffset(28, 28);
+                    Visible = false;
+                    ZIndex = 61;
+                    Parent = Layer;
+                }, "ghost"),
+            })
+        end
+
+        local Clock = 0
+
+        Connection = RunService.RenderStepped:Connect(function(Delta)
+            -- nothing to do while the menu is closed
+            if not Window.Visible or Library.Unloaded then return end
+
+            Clock = Clock + Delta
+            local Area = Layer.AbsoluteSize
+            if Area.X <= 0 then return end
+
+            for _, P in next, Decor.Particles do
+                P.Y = P.Y + (P.Speed * Delta) / Area.Y
+
+                if P.Y > 1.05 then
+                    P.Y = -0.05
+                    P.X = Random:NextNumber(0, 1)
+                end
+
+                local X = P.X * Area.X + math.sin(Clock * 1.2 + P.Phase) * P.Sway
+                P.Image.Position = UDim2.fromOffset(X, P.Y * Area.Y)
+                P.Image.Rotation = (P.Image.Rotation + P.Spin * Delta) % 360
+            end
+
+            for _, Light in next, Decor.Lights do
+                Light.Frame.BackgroundTransparency = 0.15 + 0.55 * (0.5 + 0.5 * math.sin(Clock * 2.2 + Light.Phase))
+            end
+
+            for _, F in next, Decor.Flyers do
+                F.T = F.T + Delta
+                local P = F.T / F.Duration
+
+                if P >= 1 then
+                    F.T = -Random:NextNumber(3, 9)
+                    F.Height = Random:NextNumber(0.15, 0.75)
+                    F.Image.Visible = false
+                elseif P >= 0 then
+                    F.Image.Visible = true
+
+                    if F.Kind == "Bat" then
+                        F.Image.Position = UDim2.fromOffset(
+                            -30 + (Area.X + 60) * P,
+                            F.Height * Area.Y + math.sin(F.T * 6) * 8
+                        )
+                        F.Image.Size = UDim2.fromOffset(26, 14 + math.abs(math.sin(F.T * 14)) * 8)
+                    else
+                        F.Image.Position = UDim2.fromOffset(
+                            F.Height * Area.X + math.sin(F.T * 1.5) * 18,
+                            Area.Y + 30 - (Area.Y + 60) * P
+                        )
+                        F.Image.ImageTransparency = 0.55 + 0.4 * math.abs(P * 2 - 1)
+                    end
+                end
+            end
+        end)
+    end
+
+    local function CurrentWindow()
+        return Library.WindowFrame
+    end
+
+    -- "Winter", "Halloween", "Auto" (by the date), or nil / "Off"
+    function Library:SetSeason(Season)
+        if Season == "Auto" then
+            local Date = os.date("*t")
+            if Date.month == 12 or Date.month <= 2 then
+                Season = "Winter"
+            elseif Date.month == 10 or (Date.month == 11 and Date.day <= 2) then
+                Season = "Halloween"
+            else
+                Season = nil
+            end
+        end
+
+        Library.Season = Palettes[Season] and Season or nil
+
+        ApplyColors()
+        Build(CurrentWindow())
+    end
+
+    function Library:SetSeasonEffects(Enabled)
+        Library.SeasonEffects = Enabled ~= false
+        Build(CurrentWindow())
+    end
+
+    function Library:SetSeasonColors(Enabled)
+        Library.SeasonColors = Enabled ~= false
+        ApplyColors()
+    end
+
+    -- the window may be made after SetSeason was called
+    function Library:RefreshSeason()
+        Build(CurrentWindow())
+    end
+
+    table.insert(Library.UnloadSignals, Clear)
+end
+
 --// Notifications \\--
 do
     Library.LeftNotificationArea = Library:Create("Frame", {
@@ -11443,6 +12060,7 @@ do
     end
 
     function Library:Notify(...)
+        Library:PlaySound("Notify")
         local Data = {}
         local Info = select(1, ...)
 
@@ -11729,6 +12347,11 @@ function Library:CreateWindow(...)
     })
     LibraryMainOuterFrame = Outer
     Library.WindowFrame = Outer
+
+    -- a season set before the window was made gets its decorations now
+    task.defer(function()
+        if Library.Season then Library:RefreshSeason() end
+    end)
     Library:MakeDraggable(Outer, 25, true)
     if WindowInfo.Resizable then Library:MakeResizable(Outer, Library.MinSize) end
 
@@ -13386,6 +14009,7 @@ end
                 end
 
                 Region.MouseButton1Click:Connect(function()
+                    if SubTabs.ActiveTab ~= Name then Library:PlaySound("Tab") end
                     SubTab:Show()
                 end)
 
@@ -14133,6 +14757,7 @@ end
 
         TabButton.InputBegan:Connect(function(Input)
             if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
+                if Library.ActiveTab ~= Name then Library:PlaySound("Tab") end
                 Tab:ShowTab()
             end
         end)
@@ -14185,45 +14810,9 @@ end
             -- A bit scuffed, but if we're going from not toggled -> toggled we want to show the frame immediately so that the fade is visible.
             Outer.Visible = true
 
-            if DrawingLib.drawing_replaced ~= true and IsBadDrawingLib ~= true then
-                IsBadDrawingLib = not (pcall(function()
-                    local Cursor = DrawingLib.new("Triangle")
-                    Cursor.Thickness = 1
-                    Cursor.Filled = true
-                    Cursor.Visible = Library.ShowCustomCursor
-
-                    local CursorOutline = DrawingLib.new("Triangle")
-                    CursorOutline.Thickness = 1
-                    CursorOutline.Filled = false
-                    CursorOutline.Color = Color3.new(0, 0, 0)
-                    CursorOutline.Visible = Library.ShowCustomCursor
-                    
-                    local OldMouseIconState = InputService.MouseIconEnabled
-                    local ShowCursorBinding = Library.ShowCursorBinding
-                    pcall(function() RunService:UnbindFromRenderStep(ShowCursorBinding) end)
-                    RunService:BindToRenderStep(ShowCursorBinding, Enum.RenderPriority.Camera.Value - 1, function()
-                        InputService.MouseIconEnabled = not Library.ShowCustomCursor
-                        local mPos = InputService:GetMouseLocation()
-                        local X, Y = mPos.X, mPos.Y
-                        Cursor.Color = Library.AccentColor
-                        Cursor.PointA = Vector2.new(X, Y)
-                        Cursor.PointB = Vector2.new(X + 16, Y + 6)
-                        Cursor.PointC = Vector2.new(X + 6, Y + 16)
-                        Cursor.Visible = Library.ShowCustomCursor
-                        CursorOutline.PointA = Cursor.PointA
-                        CursorOutline.PointB = Cursor.PointB
-                        CursorOutline.PointC = Cursor.PointC
-                        CursorOutline.Visible = Library.ShowCustomCursor
-
-                        if not Toggled or (not ScreenGui or not ScreenGui.Parent) then
-                            InputService.MouseIconEnabled = OldMouseIconState
-                            if Cursor then Cursor:Destroy() end
-                            if CursorOutline then CursorOutline:Destroy() end
-                            RunService:UnbindFromRenderStep(ShowCursorBinding)
-                        end
-                    end)
-                end))
-            end
+            -- image cursor (assets/cursors), follows Library.CursorStyle
+            Library:StartCursor()
+            Library:PlaySound("Open")
         end
 
         for _, Option in Options do
