@@ -3829,13 +3829,13 @@ do
     function BaseGroupboxFuncs:AddDivider(...)
         local Params = select(1, ...)
         local Text
-        local MarginTop = 2
-        local MarginBottom = 9
+        local MarginTop = 4
+        local MarginBottom = 6
 
         if typeof(Params) == "table" then
             Text = Params.Text
-            MarginTop = Params.MarginTop or Params.Margin or 2
-            MarginBottom = Params.MarginBottom or Params.Margin or 9
+            MarginTop = Params.MarginTop or Params.Margin or 4
+            MarginBottom = Params.MarginBottom or Params.Margin or 6
         elseif typeof(Params) == "string" then
             Text = Params
         end
@@ -3844,6 +3844,18 @@ do
         local Container = self.Container
 
         Groupbox:AddBlank(MarginTop)
+
+        --// thin 1px rule; the old 5px bordered frame looked like an empty slider
+        local function Line(Props)
+            local L = Library:Create("Frame", {
+                BackgroundColor3 = Library.OutlineColor;
+                BorderSizePixel = 0;
+                ZIndex = 5;
+            })
+            for K, V in pairs(Props) do L[K] = V end
+            Library:AddToRegistry(L, { BackgroundColor3 = "OutlineColor"; })
+            return L
+        end
 
         local DividerOuter
         if Text then
@@ -3855,89 +3867,26 @@ do
             })
 
             Library:CreateLabel({
-                AutomaticSize = Enum.AutomaticSize.X;
                 BackgroundTransparency = 1;
                 Position = UDim2.fromScale(0.5, 0.5);
                 AnchorPoint = Vector2.new(0.5, 0.5);
-                Size = UDim2.fromScale(1, 0);
+                Size = UDim2.fromScale(1, 1);
                 Text = Text;
-                TextSize = 14;
-                TextTransparency = 0.5;
+                TextSize = 13;
+                TextTransparency = 0.45;
                 TextXAlignment = Enum.TextXAlignment.Center;
                 ZIndex = 6;
                 Parent = DividerOuter;
                 RichText = true;
             })
 
-            local X = select(1, Library:GetTextBounds(Text, Library.Font, 14 * DPIScale))
-            local SizeX = math.floor(X / 2) + (10 * DPIScale)
+            local X = select(1, Library:GetTextBounds(Text, Library.Font, 13 * DPIScale))
+            local SizeX = math.floor(X / 2) + (8 * DPIScale)
 
-            local LeftOuter = Library:Create("Frame", {
-                AnchorPoint = Vector2.new(0, 0.5);
-                BackgroundColor3 = Color3.new(0, 0, 0);
-                BorderColor3 = Color3.new(0, 0, 0);
-                Position = UDim2.fromScale(0, 0.5);
-                Size = UDim2.new(0.5, -SizeX, 0, 5);
-                ZIndex = 5;
-                Parent = DividerOuter;
-            })
-            local LeftInner = Library:Create("Frame", {
-                BackgroundColor3 = Library.MainColor;
-                BorderColor3 = Library.OutlineColor;
-                BorderMode = Enum.BorderMode.Inset;
-                Size = UDim2.new(1, 0, 1, 0);
-                ZIndex = 6;
-                Parent = LeftOuter;
-            })
-
-            local RightOuter = Library:Create("Frame", {
-                AnchorPoint = Vector2.new(1, 0.5);
-                BackgroundColor3 = Color3.new(0, 0, 0);
-                BorderColor3 = Color3.new(0, 0, 0);
-                Position = UDim2.fromScale(1, 0.5);
-                Size = UDim2.new(0.5, -SizeX, 0, 5);
-                ZIndex = 5;
-                Parent = DividerOuter;
-            })
-            local RightInner = Library:Create("Frame", {
-                BackgroundColor3 = Library.MainColor;
-                BorderColor3 = Library.OutlineColor;
-                BorderMode = Enum.BorderMode.Inset;
-                Size = UDim2.new(1, 0, 1, 0);
-                ZIndex = 6;
-                Parent = RightOuter;
-            })
-
-            Library:AddToRegistry(LeftOuter, { BorderColor3 = "Black"; })
-            Library:AddToRegistry(LeftInner, { BackgroundColor3 = "MainColor"; BorderColor3 = "OutlineColor"; })
-            Library:AddToRegistry(RightOuter, { BorderColor3 = "Black"; })
-            Library:AddToRegistry(RightInner, { BackgroundColor3 = "MainColor"; BorderColor3 = "OutlineColor"; })
+            Line({ AnchorPoint = Vector2.new(0, 0.5); Position = UDim2.fromScale(0, 0.5); Size = UDim2.new(0.5, -SizeX, 0, 1); Parent = DividerOuter; })
+            Line({ AnchorPoint = Vector2.new(1, 0.5); Position = UDim2.fromScale(1, 0.5); Size = UDim2.new(0.5, -SizeX, 0, 1); Parent = DividerOuter; })
         else
-            DividerOuter = Library:Create("Frame", {
-                BackgroundColor3 = Color3.new(0, 0, 0);
-                BorderColor3 = Color3.new(0, 0, 0);
-                Size = UDim2.new(1, -4, 0, 5);
-                ZIndex = 5;
-                Parent = Container;
-            })
-
-            local DividerInner = Library:Create("Frame", {
-                BackgroundColor3 = Library.MainColor;
-                BorderColor3 = Library.OutlineColor;
-                BorderMode = Enum.BorderMode.Inset;
-                Size = UDim2.new(1, 0, 1, 0);
-                ZIndex = 6;
-                Parent = DividerOuter;
-            })
-
-            Library:AddToRegistry(DividerOuter, {
-                BorderColor3 = "Black";
-            })
-
-            Library:AddToRegistry(DividerInner, {
-                BackgroundColor3 = "MainColor";
-                BorderColor3 = "OutlineColor";
-            })
+            DividerOuter = Line({ Size = UDim2.new(1, -4, 0, 1); Parent = Container; })
         end
 
         Groupbox:AddBlank(MarginBottom)
@@ -4812,6 +4761,7 @@ do
         assert(Info.Max,        string.format("AddSlider (IDX: %s): Missing maximum value.", tostring(Idx)))
         assert(Info.Rounding,   string.format("AddSlider (IDX: %s): Missing rounding value.", tostring(Idx)))
 
+        if Info.HideMax == nil then Info.HideMax = true end -- value only; pass HideMax = false for "5/10"
         local Slider = {
             Value = Info.Default;
 
@@ -6162,6 +6112,8 @@ do
             Tracer = false,
             TracerOrigin = "Bottom",
             TextSize = 12,
+            Enabled = true,
+            Rotation = 0,
             Chams = { Enabled = false, Color = Color3.fromRGB(255, 70, 70), Transparency = 0.15 },
             Visible = true,
             Callback = function() end,
@@ -6225,6 +6177,13 @@ do
         Library:RegisterStroke(Preview, "OutlineColor")
         Library:RegisterCorner(Preview, 0.6)
 
+        -- a touch lighter at the top, like a lit room behind the player
+        Library:Create("UIGradient", {
+            Rotation = 90,
+            Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(150, 150, 150)),
+            Parent = Preview,
+        })
+
         -- the ESP box; sized from the model so it hugs it like the real thing
         local RigBox = Library:Create("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
@@ -6236,6 +6195,28 @@ do
         })
 
         local CustomColours = {} -- Box, Tracer, or a feature name
+
+        -- soft shadow under the feet so the model stands on something
+        local Floor = Library:Create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BackgroundTransparency = 0.55,
+            BorderSizePixel = 0,
+            Position = UDim2.new(0.5, 0, 1, 0),
+            Size = UDim2.new(1.1, 0, 0, 10),
+            ZIndex = 7,
+            Parent = RigBox,
+        })
+
+        Library:Create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Floor })
+        Library:Create("UIGradient", {
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(0.5, 0),
+                NumberSequenceKeypoint.new(1, 1),
+            }),
+            Parent = Floor,
+        })
 
         local function BoxColour()
             return CustomColours.Box or Library.AccentColor
@@ -6585,6 +6566,8 @@ do
             ApplyChams()
         end
 
+        local Yaw = 0
+
         -- Sizes the box to the model's proportions, then puts the camera
         -- exactly far enough away that the model fills it.
         local function Layout()
@@ -6603,7 +6586,15 @@ do
                 end
             end
 
-            local Aspect = Size and math.clamp(Size.X / Size.Y, 0.4, 0.85) or 0.55
+            -- turning the model changes how wide it looks, so the box follows
+            local Wide, Deep = 0, 0
+            if Size then
+                local C, S = math.abs(math.cos(Yaw)), math.abs(math.sin(Yaw))
+                Wide = Size.X * C + Size.Z * S
+                Deep = Size.X * S + Size.Z * C
+            end
+
+            local Aspect = Size and math.clamp(Wide / Size.Y, 0.35, 0.85) or 0.55
 
             local H = math.floor(Area.Y * 0.66)
             local W = math.floor(H * Aspect)
@@ -6619,12 +6610,13 @@ do
 
             local Half = math.tan(math.rad(Camera.FieldOfView) / 2)
             local FitHeight = (Size.Y / 2) / Half
-            local FitWidth = (Size.X / 2) / (Half * (W / H))
+            local FitWidth = (Wide / 2) / (Half * (W / H))
 
-            local Distance = math.max(FitHeight, FitWidth) * 1.04 + Size.Z / 2
+            local Distance = math.max(FitHeight, FitWidth) * 1.04 + Deep / 2
             local Centre = BoxCFrame.Position
+            local Facing = (BoxCFrame * CFrame.Angles(0, Yaw, 0)).LookVector
 
-            Camera.CFrame = CFrame.lookAt(Centre + BoxCFrame.LookVector * Distance, Centre)
+            Camera.CFrame = CFrame.lookAt(Centre + Facing * Distance, Centre)
         end
 
         local function Show(Model)
@@ -6759,7 +6751,7 @@ do
             Font = Library.Font,
             Position = UDim2.new(1, 0, 1, -14),
             Size = UDim2.new(1, 0, 0, 24),
-            Text = "drag a piece out of the box to hide it",
+            Text = "drag pieces to move · drag the model to turn it",
             TextColor3 = Library.FontColor,
             TextSize = 12,
             TextTransparency = 0.55,
@@ -6812,6 +6804,44 @@ do
         })
 
         Library:AddToRegistry(GhostLabel, { TextColor3 = "FontColor"; Font = "Font"; })
+
+        --// Off state: dims the preview while the ESP itself is off \\--
+        local Dim = Library:Create("Frame", {
+            BackgroundColor3 = Library.BackgroundColor,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Size = UDim2.fromScale(1, 1),
+            ZIndex = 30,
+            Parent = Preview,
+        })
+
+        Library:AddToRegistry(Dim, { BackgroundColor3 = "BackgroundColor"; })
+
+        local DimLabel = Library:Create("TextLabel", {
+            BackgroundTransparency = 1,
+            Font = Library.Font,
+            Position = UDim2.fromOffset(8, 6),
+            Size = UDim2.new(1, -16, 0, 14),
+            Text = "ESP is off",
+            TextColor3 = Library.FontColor,
+            TextSize = 12,
+            TextTransparency = 1,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            ZIndex = 31,
+            Parent = Preview,
+        })
+
+        Library:AddToRegistry(DimLabel, { TextColor3 = "FontColor"; Font = "Font"; })
+
+        Panel.Enabled = true
+
+        -- false greys the preview out; dragging still works
+        function Panel:SetEnabled(Enabled)
+            Panel.Enabled = Enabled ~= false
+
+            Library:Animate(Dim, { BackgroundTransparency = Panel.Enabled and 1 or 0.45 })
+            Library:Animate(DimLabel, { TextTransparency = Panel.Enabled and 1 or 0.35 })
+        end
 
         --// Pieces \\--
         local Items = {}
@@ -6976,7 +7006,10 @@ do
                 0, Mouse.Y - DragLayer.AbsolutePosition.Y
             )
 
-            Highlight(SideUnderMouse())
+            local Target = SideUnderMouse()
+            Highlight(Target)
+            GhostLabel.Text = Drag.Name .. "  ·  " .. (Target and string.lower(Target) or "hide")
+            Library:Animate(Ghost, { BackgroundTransparency = Target and 0 or 0.35 })
         end))
 
         Library:GiveSignal(InputService.InputEnded:Connect(function(Input)
@@ -6999,6 +7032,53 @@ do
                 end
             end
         end))
+
+        --// Turning the model: drag empty space, double-click to face front \\--
+        local Turn = { Pressed = false, X = 0, LastClick = 0 }
+
+        Preview.InputBegan:Connect(function(Input)
+            if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+
+            -- a piece under the mouse wins; its own handler runs this frame too
+            task.defer(function()
+                if Drag.Pressed then return end
+
+                local Now = os.clock()
+                if Now - Turn.LastClick < 0.3 then
+                    Turn.LastClick = 0
+                    Panel:SetRotation(0)
+                    return
+                end
+
+                Turn.LastClick = Now
+                Turn.Pressed = true
+                Turn.X = Mouse.X
+            end)
+        end)
+
+        Library:GiveSignal(InputService.InputChanged:Connect(function(Input)
+            if not Turn.Pressed or Input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+
+            local Delta = Mouse.X - Turn.X
+            Turn.X = Mouse.X
+
+            if Delta ~= 0 then
+                Yaw = (Yaw - math.rad(Delta * 0.9)) % (math.pi * 2)
+                Layout()
+            end
+        end))
+
+        Library:GiveSignal(InputService.InputEnded:Connect(function(Input)
+            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                Turn.Pressed = false
+            end
+        end))
+
+        -- Degrees; 0 faces the camera.
+        function Panel:SetRotation(Degrees)
+            Yaw = math.rad(tonumber(Degrees) or 0) % (math.pi * 2)
+            Layout()
+        end
 
         local function MakeItem(Name)
             local Sample = SampleFor(Name)
@@ -7064,6 +7144,28 @@ do
                 ZIndex = 14,
                 Parent = Item.Root,
             })
+
+            -- light the piece up under the mouse so it reads as grabbable
+            local Edge = Item.Kind == "Bar" and Item.Root:FindFirstChildOfClass("UIStroke") or nil
+
+            Item.Region.MouseEnter:Connect(function()
+                if Drag.Pressed then return end
+                if Edge then
+                    Edge.Color = Library.AccentColor
+                else
+                    Item.Root.TextStrokeColor3 = Library.AccentColor
+                    Item.Root.TextStrokeTransparency = 0.2
+                end
+            end)
+
+            Item.Region.MouseLeave:Connect(function()
+                if Edge then
+                    Edge.Color = Color3.new(0, 0, 0)
+                else
+                    Item.Root.TextStrokeColor3 = Color3.new(0, 0, 0)
+                    Item.Root.TextStrokeTransparency = 0
+                end
+            end)
 
             Item.Region.InputBegan:Connect(function(Input)
                 if Input.UserInputType == Enum.UserInputType.MouseButton2 then
@@ -7264,6 +7366,8 @@ do
         end
 
         Panel:SetTracer(Info.Tracer, Info.TracerOrigin)
+        Panel:SetEnabled(Info.Enabled)
+        Yaw = math.rad(tonumber(Info.Rotation) or 0)
         Panel:SetChams(Info.Chams.Enabled, Info.Chams.Color, Info.Chams.Transparency)
 
         --// What stands in the box \\--
