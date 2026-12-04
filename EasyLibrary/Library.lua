@@ -231,11 +231,11 @@ local Library = {
     HudRegistry = {};
 
     -- colors and font --
-    FontColor = Color3.fromRGB(255, 255, 255);
+    FontColor = Color3.fromRGB(200, 200, 200);
     MainColor = Color3.fromRGB(28, 28, 28);
     BackgroundColor = Color3.fromRGB(20, 20, 20);
 
-    AccentColor = Color3.fromRGB(0, 85, 255);
+    AccentColor = Color3.fromRGB(255, 255, 255);
     DisabledAccentColor = Color3.fromRGB(142, 142, 142);
 
     OutlineColor = Color3.fromRGB(50, 50, 50);
@@ -837,6 +837,99 @@ end
 
 --// Window layout \\--
 local HttpService = cloneref(game:GetService("HttpService"))
+
+-- Text that sits on an accent-coloured background: dark on light accents
+-- (like the white default), white on dark ones.
+function Library:GetAccentTextColor()
+    local Accent = Library.AccentColor
+    local Light = 0.299 * Accent.R + 0.587 * Accent.G + 0.114 * Accent.B
+
+    return Light > 0.6 and Color3.fromRGB(18, 18, 18) or Color3.new(1, 1, 1)
+end
+
+--// Title font: window, key and loading titles can have their own font \\--
+-- Library.TitleFont is an Enum.Font, a Font (FontFace), or nil for the menu font.
+Library.TitleFont = nil
+local TitleLabels = {}
+
+local function PaintTitle(Label)
+    local Data = Library.RegistryMap[Label]
+    local Face = Library.TitleFont
+
+    -- the registry would put the menu font back on every theme change
+    if Data then Data.Properties.Font = Face == nil and "Font" or nil end
+
+    if Face == nil then
+        Label.Font = Library.Font
+    elseif typeof(Face) == "EnumItem" then
+        Label.Font = Face
+    else
+        Label.FontFace = Face
+    end
+end
+
+function Library:ApplyTitleFont(Label)
+    table.insert(TitleLabels, Label)
+    PaintTitle(Label)
+    return Label
+end
+
+function Library:SetTitleFont(Face)
+    Library.TitleFont = Face
+
+    for Index = #TitleLabels, 1, -1 do
+        local Label = TitleLabels[Index]
+
+        if Label.Parent then
+            PaintTitle(Label)
+        else
+            table.remove(TitleLabels, Index)
+        end
+    end
+end
+
+-- Custom .ttf fonts (executor only). Downloads once into <Folder>/fonts and
+-- returns a Font for FontFace, or nil if the executor can't do it.
+Library.CustomFonts = {}
+
+function Library:LoadCustomFont(Name, Url)
+    if Library.CustomFonts[Name] then return Library.CustomFonts[Name] end
+    if not (writefile and readfile and isfile and makefolder and isfolder and getcustomasset) then return nil end
+
+    local Ok, Result = pcall(function()
+        local Root = Library.Folder or "EasyLibrary"
+        local Dir = Root .. "/fonts"
+
+        if not isfolder(Root) then makefolder(Root) end
+        if not isfolder(Dir) then makefolder(Dir) end
+
+        local FontPath = Dir .. "/" .. Name .. ".ttf"
+
+        if not isfile(FontPath) then
+            local Data = game:HttpGet(Url)
+
+            -- a 404 page is not a font
+            assert(typeof(Data) == "string" and #Data > 1024, "download failed")
+            writefile(FontPath, Data)
+        end
+
+        local FamilyPath = Dir .. "/" .. Name .. ".json"
+        writefile(FamilyPath, HttpService:JSONEncode({
+            name = Name,
+            faces = { { name = "Regular", weight = 400, style = "normal", assetId = getcustomasset(FontPath) } },
+        }))
+
+        return Font.new(getcustomasset(FamilyPath), Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+    end)
+
+    if not Ok then
+        warn("[EasyLibrary] custom font " .. tostring(Name) .. ": " .. tostring(Result))
+        return nil
+    end
+
+    Library.CustomFonts[Name] = Result
+    return Result
+end
 
 function Library:SetFolder(Folder)
     Library.Folder = tostring(Folder)
@@ -8971,6 +9064,12 @@ do
             Parent = Frame;
         })
 
+        if Primary then
+            local function OnAccent() return Library:GetAccentTextColor() end
+            Caption.TextColor3 = OnAccent()
+            Library.RegistryMap[Caption].Properties.TextColor3 = OnAccent
+        end
+
         local Region = Library:Create("TextButton", {
             BackgroundTransparency = 1;
             Size = UDim2.fromScale(1, 1);
@@ -10129,14 +10228,17 @@ do
                 Library:AddToRegistry(Card.Badge, { BackgroundColor3 = "AccentColor"; })
                 Library:Create("UICorner", { CornerRadius = UDim.new(0, 4); Parent = Card.Badge; })
 
-                Text({
+                local BadgeText = Text({
                     Size = UDim2.fromScale(1, 1);
                     Text = "Equipped";
+                    TextColor3 = Library:GetAccentTextColor();
                     TextSize = 10;
                     TextXAlignment = Enum.TextXAlignment.Center;
                     ZIndex = Z + 4;
                     Parent = Card.Badge;
                 })
+
+                Library.RegistryMap[BadgeText].Properties.TextColor3 = function() return Library:GetAccentTextColor() end
 
                 -- locked: dimmed with a label, can still be previewed
                 Card.Lock = Library:Create("Frame", {
@@ -11231,6 +11333,8 @@ function Library:CreateWindow(...)
         ZIndex = 1;
         Parent = Inner;
     })
+
+    Library:ApplyTitleFont(WindowLabel)
 
     --// Search \\--
     local SearchBox
