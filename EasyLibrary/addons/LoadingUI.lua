@@ -282,7 +282,10 @@ local LoadingUI = {} do
         -- Fills the bar, holds for a moment, then fades out and destroys itself.
         -- Yields. Pass Callback to run something after it is gone.
         function Loader:Finish(Callback)
+            -- Claim the finish immediately so a second Finish (or a Destroy) can't re-enter
+            -- during the delay below.
             if Loader.Finished then return end
+            Loader.Finished = true
 
             Loader.StepIndex = #Steps
             Loader:SetProgress(1, true)
@@ -290,7 +293,14 @@ local LoadingUI = {} do
             PaintDots()
 
             task.wait(Info.FinishDelay or 0.45)
-            Loader.Finished = true
+
+            -- If something destroyed the loader during the delay, just run the callback.
+            if not Outer or not Outer.Parent then
+                if typeof(Callback) == "function" then
+                    Library:SafeCallback(Callback)
+                end
+                return
+            end
 
             local Time = Info.FadeTime or 0.3
 
