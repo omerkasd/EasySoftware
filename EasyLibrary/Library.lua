@@ -15187,7 +15187,7 @@ end
 
     -- Startup sound: plays once when the main library window is created (not on loading/key UI).
     task.spawn(function()
-        local StartupSoundIds = { 106888792467273, 119400443272149, 135901772250259 }
+        local StartupSoundIds = { 88861544284519, 78509314825421, 80649828214172 }
         local Sound = Instance.new("Sound")
         Sound.SoundId = "rbxassetid://" .. StartupSoundIds[math.random(1, #StartupSoundIds)]
         Sound.Volume = 1
