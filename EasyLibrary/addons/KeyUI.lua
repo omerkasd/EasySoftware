@@ -332,7 +332,10 @@ local KeyUI = {} do
         end
 
         function Prompt:Submit(Key)
-            if Prompt.Done then return end
+            -- Processing guards against a second Submit while the first is still validating or
+            -- waiting; Done re-checks after each yield so a Cancel/Unload in between stops us.
+            if Prompt.Done or Prompt.Processing then return end
+            Prompt.Processing = true
 
             Key = Key or KeyBox.Text
             Prompt.Attempts = Prompt.Attempts + 1
@@ -340,6 +343,11 @@ local KeyUI = {} do
             SetStatus("Checking...", "FontColor")
 
             local Ok, Message = Validate(Key)
+
+            if Prompt.Done then
+                Prompt.Processing = false
+                return
+            end
 
             if Ok then
                 SetStatus(Info.SuccessText or "Key accepted", "AccentColor")
@@ -359,8 +367,15 @@ local KeyUI = {} do
                 Prompt.Success = true
 
                 task.wait(0.4)
+
+                if Prompt.Done then
+                    Prompt.Processing = false
+                    return
+                end
+
                 Close()
                 Prompt.Done = true
+                Prompt.Processing = false
 
                 if typeof(Info.OnSuccess) == "function" then
                     Library:SafeCallback(function() Info.OnSuccess(Key) end)
@@ -375,9 +390,12 @@ local KeyUI = {} do
             if Prompt.MaxAttempts > 0 and Prompt.Attempts >= Prompt.MaxAttempts then
                 SetStatus("Too many attempts", "RiskColor")
                 task.wait(1)
+                Prompt.Processing = false
                 Prompt:Cancel()
+                return false
             end
 
+            Prompt.Processing = false
             return false
         end
 
@@ -392,6 +410,11 @@ local KeyUI = {} do
                 Library:SafeCallback(Info.OnFail)
             end
         end
+
+        -- If the library unloads while a prompt is open, release Wait() instead of hanging.
+        Library:OnUnload(function()
+            Prompt.Done = true
+        end)
 
         -- Yields until the key is accepted or the window is closed.
         function Prompt:Wait()
