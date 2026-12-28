@@ -385,9 +385,16 @@ local SaveManager = {} do
         local ok, err = self:Duplicate(from, to)
         if not ok then return false, err end
 
-        self:Delete(from)
+        local wasActive = self.ActiveConfig == from
 
-        if self.ActiveConfig == from then
+        local deleted, delErr = self:Delete(from)
+        if not deleted then
+            -- Rolling back the copy keeps us from leaving both files behind.
+            pcall(delfile, self:ConfigPath(to))
+            return false, delErr or 'could not remove the old config'
+        end
+
+        if wasActive then
             self.ActiveConfig = to
             self:RefreshStatus()
         end
