@@ -610,7 +610,8 @@ function Library:RegisterCorner(Instance, Multiplier)
         Parent = Instance;
     })
 
-    table.insert(Library.Corners, { Corner = Corner, Multiplier = Multiplier })
+    -- Keyed by the UICorner so a destroyed corner can be pruned in O(1) (see DescendantRemoving).
+    Library.Corners[Corner] = { Corner = Corner, Multiplier = Multiplier }
     return Corner
 end
 
@@ -1326,7 +1327,7 @@ function Library:MakeDraggable(Instance, Cutoff, IsMainWindow)
                 return
             end
 
-            if Input == DraggingInput and Dragging and (IsMainWindow == true and (Library.CanDrag == true and Library.Window.Holder.Visible == true) or true) then
+            if Input == DraggingInput and Dragging and ((IsMainWindow == true and Library.CanDrag == true and Library.Window.Holder.Visible == true) or IsMainWindow == false) then
                 local OffsetPos = Input.Position - DraggingStart
 
                 Instance.Position = UDim2.new(
@@ -1928,6 +1929,11 @@ Library:GiveSignal(ScreenGui.DescendantRemoving:Connect(function(Instance)
     if Library.RegistryMap[Instance] then
         Library:RemoveFromRegistry(Instance)
     end
+
+    -- Prune destroyed corners so Library.Corners doesn't grow on every dropdown/list rebuild.
+    if Instance:IsA("UICorner") and Library.Corners[Instance] then
+        Library.Corners[Instance] = nil
+    end
 end))
 
 --// Templates \\--
@@ -2433,16 +2439,18 @@ do
         end
 
         function KeyPicker:Update()
+            local State = KeyPicker:GetState()
+
+            -- State sync must happen even for NoUI keybinds, so do it before the early return.
+            if KeyPicker.SyncToggleState and ParentObj.Value ~= State then
+                ParentObj:SetValue(State)
+            end
+
             if Info.NoUI then
                 return
             end
 
-            local State = KeyPicker:GetState()
             local ShowToggle = Library.ShowToggleFrameInKeybinds and KeyPicker.Mode == "Toggle"
-
-            if KeyPicker.SyncToggleState and ParentObj.Value ~= State then
-                ParentObj:SetValue(State)
-            end
 
             if KeybindsToggle.Loaded then
                 KeybindsToggle:SetNormal(not ShowToggle)
@@ -3154,7 +3162,7 @@ do
                 )
 
                 Button.InputBegan:Connect(function(Input)
-                    if Input.UserInputType ~= Enum.UserInputType.MouseButton1 or Input.UserInputType ~= Enum.UserInputType.Touch then
+                    if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
                         return
                     end
 
@@ -3300,6 +3308,7 @@ do
                 local success, result = pcall(Color3.fromHex, HueBox.Text)
                 if success and typeof(result) == "Color3" then
                     ColorPicker.Hue, ColorPicker.Sat, ColorPicker.Vib = Color3.toHSV(result)
+                    RunCallback()
                 end
             end
 
@@ -3311,6 +3320,7 @@ do
                 local r, g, b = RgbBox.Text:match("(%d+),%s*(%d+),%s*(%d+)")
                 if r and g and b then
                     ColorPicker.Hue, ColorPicker.Sat, ColorPicker.Vib = Color3.toHSV(Color3.fromRGB(r, g, b))
+                    RunCallback()
                 end
             end
 
@@ -3740,7 +3750,7 @@ do
 
             for Idx, Value in next, Values do
                 local StringValue = tostring(Info.FormatListValue and Info.FormatListValue(Value) or Value)
-                if Info.Searchable and not string.lower(StringValue):match(string.lower(DropdownInnerSearch.Text)) then
+                if Info.Searchable and not string.find(string.lower(StringValue), string.lower(DropdownInnerSearch.Text), 1, true) then
                     continue
                 end
 
@@ -5844,7 +5854,7 @@ do
             local Count = 0
             for Idx, Value in next, Values do
                 local StringValue = tostring(Info.FormatListValue and Info.FormatListValue(Value) or Value)
-                if Info.Searchable and not string.lower(StringValue):match(string.lower(DropdownInnerSearch.Text)) then
+                if Info.Searchable and not string.find(string.lower(StringValue), string.lower(DropdownInnerSearch.Text), 1, true) then
                     continue
                 end
 
@@ -8863,7 +8873,7 @@ do
         local function Build()
             local Text = Info.Text
 
-            Text = Text:gsub("{title}", Info.Title)
+            Text = Text:gsub("{title}", function() return Info.Title end)
             Text = Text:gsub("{fps}", tostring(FPS))
             Text = Text:gsub("{ping}", tostring(GetPing()))
             Text = Text:gsub("{time}", os.date("%H:%M:%S"))
@@ -14959,7 +14969,23 @@ end
         end
         
         if typeof(Library.ToggleKeybind) == "table" and Library.ToggleKeybind.Type == "KeyPicker" then
-            if Input.UserInputType == Enum.UserInputType.Keyboard and Input.KeyCode.Name == Library.ToggleKeybind.Value then
+            local ModifierKeys = {
+                LAlt = Enum.KeyCode.LeftAlt, RAlt = Enum.KeyCode.RightAlt,
+                LCtrl = Enum.KeyCode.LeftControl, RCtrl = Enum.KeyCode.RightControl,
+                LShift = Enum.KeyCode.LeftShift, RShift = Enum.KeyCode.RightShift,
+                Tab = Enum.KeyCode.Tab, CapsLock = Enum.KeyCode.CapsLock,
+            }
+            local ModsHeld = true
+            for _, Name in next, (Library.ToggleKeybind.Modifiers or {}) do
+                local Key = ModifierKeys[Name]
+                if Key and not InputService:IsKeyDown(Key) then
+                    ModsHeld = false
+                    break
+                end
+            end
+
+            if not Processed and Input.UserInputType == Enum.UserInputType.Keyboard
+                and Input.KeyCode.Name == Library.ToggleKeybind.Value and ModsHeld then
                 task.spawn(Library.Toggle)
             end
 
@@ -15159,6 +15185,18 @@ end
     Window.Holder = Outer
     Library.Window = Window
 
+    -- Startup sound: plays once when the main library window is created (not on loading/key UI).
+    task.spawn(function()
+        local StartupSoundIds = { 106888792467273, 119400443272149, 135901772250259 }
+        local Sound = Instance.new("Sound")
+        Sound.SoundId = "rbxassetid://" .. StartupSoundIds[math.random(1, #StartupSoundIds)]
+        Sound.Volume = 1
+        Sound.Parent = game:GetService("SoundService")
+        Sound:Play()
+        Sound.Ended:Once(function() Sound:Destroy() end)
+        game:GetService("Debris"):AddItem(Sound, 10)
+    end)
+
     return Window
 end
 
@@ -15187,8 +15225,8 @@ local function OnTeamChange()
         return
     end
     
-    local TeamList = GetTeams(false)
-    local StringTeamList = GetTeams(true)
+    local TeamList = GetTeams(true)
+    local StringTeamList = GetTeams(false)
 
     for _, Value in next, Options do
         if Value.SetValues and Value.Type == "Dropdown" and Value.SpecialType == "Team" then
